@@ -640,8 +640,8 @@ function markDone(orderId, password) {
       };
     });
     // Every order leaves Palladium's stock. Since 18 Nov 2026 the shops' stock is in Loyverse, so
-    // nothing is written to the old shop tabs: a Burmelin delivery is added to Loyverse by the app
-    // right after this (see loyverseClaim), a Nana delivery is added in Loyverse by hand for now.
+    // nothing is written to the old shop tabs: a Burmelin or Nana delivery is added to that store in
+    // Loyverse by the app right after this (see loyverseClaim).
     var changes = [];
     var warnings = deductItemsFromWholesale(ss, order.items, lines, changes);
     var dest = order.orderType === 'store' && order.shopName ? order.shopName : (order.customerName || 'customer');
@@ -676,15 +676,17 @@ function markDone(orderId, password) {
 // pieces to the Burmelin store in Loyverse, and reports back:
 //   To add -> Adding <time> -> Added <time> · N pcs      (or Failed: <reason>, which can be retried)
 // A claimed order can't be claimed again while it is being added or once it is added, so a
-// double tap or a retry never adds the same delivery twice. Nana deliveries say "Add by hand"
-// until Nana's Loyverse stock has been counted.
-function loyverseNext(order) {
+// double tap or a retry never adds the same delivery twice.
+// Nana deliveries go to the Nana store the same way since 4 Dec 2026 (Nana was counted on 20 Nov).
+// Older Nana orders still say "Add by hand" and are never claimed, so nothing is added twice.
+function loyverseStore(order) {
   if (!order || order.orderType !== 'store') return '';
   var shop = String(order.shopName || '');
-  if (shop === SHARED_SHOP || SHARED_STOCK[shop]) return 'To add';
-  if (shop === 'Bicasso Nana') return 'Add by hand';
+  if (shop === SHARED_SHOP || SHARED_STOCK[shop]) return 'burmelin';
+  if (shop === 'Bicasso Nana') return 'nana';
   return '';
 }
+function loyverseNext(order) { return loyverseStore(order) ? 'To add' : ''; }
 function loyverseLines(order) {
   var byKey = {}, out = [];
   (order.items || []).forEach(function(it) {
@@ -709,16 +711,19 @@ function loyverseClaim(b, orderId) {
     var order = findOrder(orderId);
     if (!order) return { success: false, error: 'Order not found: ' + orderId };
     if (order.status !== 'Completed') return { success: false, error: 'Mark the order Done first.' };
-    if (loyverseNext(order) !== 'To add') return { success: false, error: 'Only Burmelin deliveries are added to Loyverse.' };
+    var store = loyverseStore(order);
+    if (!store) return { success: false, error: 'Only Burmelin and Nana deliveries are added to Loyverse.' };
     var now = order.loyverse;
     if (/^Added/.test(now)) return { success: false, already: true, error: 'Already added to Loyverse (' + now + ').' };
-    if (/^Adding/.test(now)) return { success: false, busy: true, error: 'Already being added (' + now + '). If it stays like this, check Burmelin in Loyverse.' };
+    if (/^Adding/.test(now)) return { success: false, busy: true, error: 'Already being added (' + now + '). If it stays like this, check ' + (store === 'nana' ? 'Nana' : 'Burmelin') + ' in Loyverse.' };
     if (now && now !== 'To add' && !/^Failed/.test(now)) return { success: false, error: 'Not set to be added to Loyverse.' };
+    // A server from before Nana deliveries would add a Nana order to Burmelin: it must say it knows stores
+    if (store !== 'burmelin' && !b.stores) return { success: false, error: 'Please try again in a few minutes (the app is being updated).' };
     var lines = loyverseLines(order);
     if (!lines.length) return { success: false, error: 'The order has no pieces.' };
     updateOrderRow(orderId, { loyverse: 'Adding ' + loyverseStamp() });
     SpreadsheetApp.flush();
-    return { success: true, orderId: String(order.orderId), shop: SHARED_SHOP, lines: lines };
+    return { success: true, orderId: String(order.orderId), shop: store === 'nana' ? 'Bicasso Nana' : SHARED_SHOP, store: store, lines: lines };
   } finally { lock.releaseLock(); }
 }
 
