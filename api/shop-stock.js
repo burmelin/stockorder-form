@@ -50,7 +50,7 @@ async function readStore(key) {
 
 module.exports = async function handler(req, res) {
   if (req.method === 'POST') {
-    kept.delete('burmelin');   // its stock is about to change
+    kept.delete('burmelin'); kept.delete('nana');   // one of them is about to change
     return receive(req, res);
   }
   if (req.method !== 'GET') return res.status(405).json({ error: 'GET or POST only' });

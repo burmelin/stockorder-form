@@ -126,14 +126,14 @@ test('Done on a Burmelin order: Palladium goes down, old shop tabs untouched, or
   assert.ok(untouched(w), 'the old Bicasso 1 / 2 / Nana tabs are not read or written');
 });
 
-test('Done on an older Bicasso 2 order also goes to Burmelin in Loyverse; a Nana order says "Add by hand"', () => {
+test('Done on an older Bicasso 2 order also goes to Burmelin in Loyverse; a Nana order is added too (since 4 Dec)', () => {
   const w = world([
     orderRow('ORD-2', 'Pending', 'Bicasso 2', [item('B152', '30', '60', 1)]),
     orderRow('ORD-3', 'Pending', 'Bicasso Nana', [item('B152', '30', '60', 2)]),
   ]);
   const ctx = load(w);
   assert.equal(ctx.markDone('ORD-2', 'pal-pass').loyverse, 'To add');
-  assert.equal(ctx.markDone('ORD-3', 'pal-pass').loyverse, 'Add by hand');
+  assert.equal(ctx.markDone('ORD-3', 'pal-pass').loyverse, 'To add');
   assert.equal(w['Palladium Stock'].grid[2][5], 2);
   assert.ok(untouched(w));
 });
@@ -147,7 +147,7 @@ test('claim -> result: a delivery can only be added once; a failure can be tried
   const ctx = load(w);
   assert.equal(ctx.loyverseClaim({ auth: 'shop-pass' }, 'ORD-4').success, false, 'only Palladium');
   assert.match(ctx.loyverseClaim(PAL, 'ORD-5').error, /Done first/);
-  assert.match(ctx.loyverseClaim(PAL, 'ORD-6').error, /Only Burmelin/);
+  assert.match(ctx.loyverseClaim(PAL, 'ORD-6').error, /Not set to be added/, 'an older Nana order added by hand is never added again');
 
   const c = ctx.loyverseClaim(PAL, 'ORD-4');
   assert.equal(c.success, true);
@@ -163,6 +163,24 @@ test('claim -> result: a delivery can only be added once; a failure can be tried
   assert.equal(ctx.loyverseClaim(PAL, 'ORD-4').already, true, 'never added twice');
   assert.equal(ctx.loyverseResult(PAL, 'ORD-4', { ok: true, pcs: 3 }).success, false, 'a result needs a claim');
   assert.ok(untouched(w));
+});
+
+test('a Nana delivery is claimed for the Nana store, only by a server that knows stores', () => {
+  const w = world([
+    orderRow('ORD-7', 'Completed', 'Bicasso Nana', [item('B152', '30', '58', 2)], 'To add'),
+  ]);
+  const ctx = load(w);
+  const old = ctx.loyverseClaim(PAL, 'ORD-7');
+  assert.equal(old.success, false, 'an old server would add it to Burmelin: refused');
+  assert.equal(w.Orders.grid[1][13], 'To add', 'and the order is left to try again');
+  const c = ctx.loyverseClaim({ ...PAL, stores: true }, 'ORD-7');
+  assert.equal(c.success, true);
+  assert.equal(c.store, 'nana');
+  assert.equal(c.shop, 'Bicasso Nana');
+  assert.match(w.Orders.grid[1][13], /^Adding/);
+  assert.equal(ctx.loyverseClaim({ ...PAL, stores: true }, 'ORD-7').busy, true);
+  ctx.loyverseResult(PAL, 'ORD-7', { ok: true, pcs: 2 });
+  assert.equal(ctx.loyverseClaim({ ...PAL, stores: true }, 'ORD-7').already, true, 'never added twice');
 });
 
 test('getRetailStock / getStoreBundle read only Palladium; old shop tabs are not read', () => {

@@ -1,12 +1,12 @@
 // POST /api/shop-stock { orderId } (shop-stock.js passes POSTs here; kept in its own file, but not as
-// its own Vercel function, because the Hobby plan allows only 12) — — adds a Burmelin delivery from Palladium to the Burmelin
-// store's stock in Loyverse, right after Palladium taps Done (the app calls this by itself; the
+// its own Vercel function, because the Hobby plan allows only 12) — adds a delivery from Palladium to the Burmelin
+// or Nana store's stock in Loyverse (Nana since 4 Dec 2026), right after Palladium taps Done (the app calls this by itself; the
 // order card also has a "Try again" button if it failed).
 //
 // Steps, so a delivery is never added twice:
 //   1. Apps Script "claims" the order (Orders tab, Loyverse column: To add -> Adding <time>). It
-//      refuses an order that is not a Completed Burmelin order, or one being added / already added.
-//   2. Read Burmelin's current stock for those pieces from Loyverse and set it to now + delivery.
+//      refuses an order that is not a Completed Burmelin or Nana order, or one being added / already added.
+//   2. Read that store's current stock for those pieces from Loyverse and set it to now + delivery.
 //   3. Tell Apps Script how it went: Added <time> · N pcs (lines Loyverse doesn't have are listed,
 //      to add by hand), or Failed: <reason>, which can be tried again.
 // If step 3 can't be reached the order stays "Adding", and the card asks to check Loyverse by hand.
@@ -19,14 +19,14 @@ const { variantIndex, planReceive, storeIds } = require('./_shopstock');
 const token = () => process.env.LOYVERSE_STAFF_TOKEN || process.env.LOYVERSE_TOKEN || '';
 const CHUNK = 100;   // stock levels per Loyverse request
 
-async function addToLoyverse(lines) {
+async function addToLoyverse(lines, store) {
   const t = token();
   const [stores, items] = await Promise.all([
     lvGetAll('/stores', 'stores', {}, t),
     lvGetAll('/items', 'items', {}, t),
   ]);
-  const storeId = storeIds(stores).burmelin;
-  if (!storeId) throw new Error('Loyverse has no store called "Burmelin"');
+  const storeId = storeIds(stores)[store];
+  if (!storeId) throw new Error('Loyverse has no store for ' + (store === 'nana' ? 'Nana' : 'Burmelin'));
   const levels = await lvGetAll('/inventory', 'inventory_levels', { store_ids: storeId }, t);
   const plan = planReceive(variantIndex(items), levels, lines, storeId);
   if (!plan.updates.length) return { pcs: 0, missing: plan.missing, written: 0 };
@@ -66,16 +66,18 @@ module.exports = async function receive(req, res) {
   if (!orderId) return res.status(400).json({ error: 'orderId is missing' });
 
   let claim;
-  try { claim = await askScript('loyverseClaim', { token: staffToken, orderId }); } catch (err) {
+  // stores: true tells Apps Script this server adds each delivery to its own store (Burmelin or Nana)
+  try { claim = await askScript('loyverseClaim', { token: staffToken, orderId, stores: true }); } catch (err) {
     return res.status(502).json({ error: 'Could not reach the order list: ' + err.message });
   }
   if (!claim || claim.success !== true) {
     return res.status(409).json({ error: (claim && claim.error) || 'Could not start', already: !!(claim && claim.already), busy: !!(claim && claim.busy) });
   }
 
+  const store = claim.store === 'nana' ? 'nana' : 'burmelin';
   let result;
   try {
-    const done = await addToLoyverse(claim.lines || []);
+    const done = await addToLoyverse(claim.lines || [], store);
     result = { ok: true, pcs: done.pcs, missing: done.missing };
   } catch (err) {
     console.error(err);
@@ -86,7 +88,7 @@ module.exports = async function receive(req, res) {
   const note = saved && saved.success ? saved.loyverse : null;
   if (!result.ok) return res.status(502).json({ error: 'Not added to Loyverse: ' + result.error, loyverse: note || ('Failed: ' + result.error) });
   return res.json({
-    success: true, pcs: result.pcs, missing: result.missing,
+    success: true, pcs: result.pcs, missing: result.missing, store,
     loyverse: note || 'Adding',
     warning: note ? '' : 'Added to Loyverse, but the order could not be marked. Please do not add it again.',
   });
