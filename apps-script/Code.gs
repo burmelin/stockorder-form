@@ -189,10 +189,75 @@ function loginOfAction(action, body) {
   return action === 'getOrders' ? 'Palladium' : action === 'verifyOwner' ? 'Owner' : (body && body.storeName);
 }
 
+// ─── LOCK A LOGIN AFTER TOO MANY WRONG PASSWORDS ─────────────
+// Like the leave PIN: after 5 wrong passwords in a row for one login (a shop, Palladium or the
+// Owner), that login refuses every password, right or wrong, for 10 minutes after the last wrong
+// one, so nobody can keep guessing. Phones that are already logged in use their token and are
+// not affected. Bicasso 1 and Bicasso 2 share one lock (the "Burmelin" login screen tries both
+// passwords, so one wrong password there counts twice: 10 tries = 5 wrong passwords).
+var LOGIN_TRIES     = 5;
+var LOGIN_LOCK_SECS = 600;
+// Palladium screens that send the Palladium password with the request
+var PALLADIUM_PASS_ACTIONS = { sendInvoice: 1, deleteOrder: 1, editOrderItems: 1, markDone: 1, generateMasterSheet: 1 };
+
+function loginLockKey(login)   { return 'loginfail:' + (SHARED_STOCK[login] ? SHARED_SHOP : login); }
+function loginLockTries(login) { return SHARED_STOCK[login] ? LOGIN_TRIES * 2 : LOGIN_TRIES; }
+function loginLockName(login)  { return SHARED_STOCK[login] ? SHARED_SHOP : login === 'Owner' ? 'the Owner login' : login; }
+
+// The password a request types for a login: { login, password, isLogin }, or null when it
+// carries none (a phone with a token sends no password). isLogin: a login screen, where the
+// password may also be a new one typed in the Logins tab, so the check itself happens later.
+function passwordTry(action, params, body) {
+  if (action === 'getOrders') {
+    var p = params && params.password;
+    return p == null ? null : { login: 'Palladium', password: String(p), isLogin: true };
+  }
+  if (!body) return null;
+  if (action === 'verifyOwner' && body.password != null) return { login: 'Owner', password: String(body.password), isLogin: true };
+  if (action === 'verifyRetailStore' && body.password != null && RETAIL_STORES.indexOf(body.storeName) !== -1) {
+    return { login: body.storeName, password: String(body.password), isLogin: true };
+  }
+  if (PALLADIUM_PASS_ACTIONS[action] && body.password != null) return { login: 'Palladium', password: String(body.password), isLogin: false };
+  if (!body.token && body.auth) {
+    // an unknown login name is checked as Palladium, as isLoggedIn does
+    var login = PASSWORD_PROP_OF[body.authStore] ? body.authStore : 'Palladium';
+    return { login: login, password: String(body.auth), isLogin: false };
+  }
+  return null;
+}
+
+// null = go ahead; otherwise the answer to send (locked, or server busy).
+// countIt: add one wrong try (done before the check on login screens, cleared when it succeeds).
+function holdLoginTry(login, countIt) {
+  var cache = CacheService.getScriptCache(), key = loginLockKey(login);
+  var lock = LockService.getScriptLock();
+  try { lock.waitLock(25000); } catch (e) { return { success: false, error: 'Server busy — please try again.' }; }
+  try {
+    var n = parseInt(cache.get(key), 10) || 0;
+    if (n >= loginLockTries(login)) {
+      return { success: false, showError: true, locked: true,
+               error: 'Too many wrong passwords for ' + loginLockName(login) + '. Wait 10 minutes, then try again.' };
+    }
+    if (countIt) cache.put(key, String(n + 1), LOGIN_LOCK_SECS);
+    return null;
+  } finally { lock.releaseLock(); }
+}
+function clearLoginTries(login) { CacheService.getScriptCache().remove(loginLockKey(login)); }
+
 // Central API router — maps an action name to the existing functions
 function handleApi(action, params, body) {
   // A token stands in for the password: the functions below still receive auth/password as before
   var renewFor = null;
+  var typed = passwordTry(action, params, body);
+  if (typed) {
+    var wrong = !typed.isLogin && passwordOf(typed.login) !== typed.password;
+    var held = holdLoginTry(typed.login, typed.isLogin || wrong);   // login screens count first, cleared on success
+    if (held) return jsonOut(held);
+    if (wrong) {
+      return jsonOut(PALLADIUM_PASS_ACTIONS[action] ? { success: false, error: 'Wrong password.' }
+                                                    : { success: false, error: 'Please log out and log in again.', needLogin: true });
+    }
+  }
   if (body && body.token) {
     var who = readToken(body.token);
     if (!who) return jsonOut({ success: false, error: 'Please log out and log in again.', needLogin: true });
@@ -252,6 +317,7 @@ function handleApi(action, params, body) {
     case 'ownerDeleteStaff':     out = ownerDeleteStaff(body, body.id); break;
     default:                     out = { success: false, error: 'Unknown action: ' + action };
   }
+  if (typed && typed.isLogin && out && out.success === true) clearLoginTries(typed.login);
   // Hand the phone a (new) token after a password login, a switch-over, or a renewal
   if (!renewFor && !(body && body.token) && LOGIN_ACTIONS[action]) renewFor = loginOfAction(action, body);
   if (renewFor && out && typeof out === 'object' && out.success === true) {
