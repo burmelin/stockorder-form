@@ -486,8 +486,23 @@ tbody tr:last-child td{border-bottom:none}
 .sold-money-row.tot{background:#F7F5F1}
 .sold-money-row b{font-size:.86rem;color:#111118}
 /* ── LEAVE (staff) and OWNER screens ── */
-#screen-leave,#screen-owner{position:fixed;inset:0;display:none;flex-direction:column;background:var(--linen);z-index:60}
-#screen-leave.active,#screen-owner.active{display:flex}
+#screen-leave,#screen-owner,#screen-help{position:fixed;inset:0;display:none;flex-direction:column;background:var(--linen);z-index:60}
+#screen-leave.active,#screen-owner.active,#screen-help.active{display:flex}
+/* ── HELP ("How do I…?", one list per shop) ── */
+.hp-intro{font-size:.8rem;color:var(--stone);margin:0 2px 12px;line-height:1.45}
+.hp-group{font-size:.68rem;font-weight:700;color:var(--stone);text-transform:uppercase;letter-spacing:.2em;margin:18px 2px 8px}
+.hp-group span{letter-spacing:0;text-transform:none}   /* spacing breaks Burmese letters apart */
+.hp-card{background:#fff;border-radius:12px;margin-bottom:8px;box-shadow:0 1px 5px rgba(0,0,0,.07);overflow:hidden}
+.hp-card summary{list-style:none;cursor:pointer;padding:12px 14px;font-weight:700;font-size:.92rem;color:var(--ink);display:flex;gap:8px;align-items:flex-start}
+.hp-card summary::-webkit-details-marker{display:none}
+.hp-card summary::after{content:'+';margin-left:auto;color:var(--blue);font-size:1.1rem;line-height:1}
+.hp-card[open] summary::after{content:'−'}
+.hp-card summary small{display:block;font-weight:500;color:var(--stone);font-size:.82rem;margin-top:2px}
+.hp-steps{margin:0;padding:0 14px 12px 34px;border-top:1px solid var(--line)}
+.hp-steps li{padding:9px 0 0;font-size:.88rem;color:var(--ink);line-height:1.45}
+.hp-steps li span{display:block;color:var(--stone);font-size:.85rem;margin-top:2px}
+.hp-note{margin:0 14px 12px;padding:8px 10px;background:var(--sunk);border-radius:8px;font-size:.82rem;color:var(--ink);line-height:1.45}
+.hp-note span{display:block;color:var(--stone);margin-top:2px}
 .lv-body{flex:1;overflow-y:auto;-webkit-overflow-scrolling:touch;padding:14px 14px calc(28px + env(safe-area-inset-bottom,0px))}
 .lv-title{font-size:.68rem;font-weight:700;color:var(--stone);text-transform:uppercase;letter-spacing:.2em;margin:6px 2px 10px}
 .lv-name{display:flex;align-items:center;gap:12px;width:100%;background:#fff;border:1px solid var(--line);border-radius:12px;padding:12px 14px;margin-bottom:8px;font:inherit;font-weight:600;font-size:.98rem;color:var(--ink);cursor:pointer;text-align:left}
@@ -536,7 +551,7 @@ tbody tr:last-child td{border-bottom:none}
 .lv-day i.sick{color:var(--bad)}
 .app-store-tag:empty{display:none}
 .pal-mode .btn-leave{display:none}   /* warehouse staff don't take leave */
-.btn-leave{background:none;border:1px solid rgba(255,255,255,.28);color:rgba(255,255,255,.85);padding:6px 12px;border-radius:6px;font-size:.78rem;font-weight:600;cursor:pointer}
+.btn-help,.btn-leave{background:none;border:1px solid rgba(255,255,255,.28);color:rgba(255,255,255,.85);padding:6px 12px;border-radius:6px;font-size:.78rem;font-weight:600;cursor:pointer}
 .ad-card>label:first-child{margin-bottom:10px}
 .ad-row{display:flex;align-items:center;gap:11px;width:100%;background:none;border:none;border-bottom:1px solid #ECE8E1;padding:11px 0;text-align:left;cursor:pointer;font:inherit;color:inherit}
 .ad-row:last-child{border-bottom:none}
@@ -672,6 +687,7 @@ tbody tr:last-child td{border-bottom:none}
       </div>
     </div>
     <div style="display:flex;align-items:center;gap:8px">
+      <button class="btn-help" onclick="openHelp()">Help</button>
       <button class="btn-leave" onclick="openLeave()">Leave</button>
       <button class="btn-logout" onclick="appLogout()">Logout</button>
     </div>
@@ -853,6 +869,16 @@ tbody tr:last-child td{border-bottom:none}
   <div class="lv-body" id="leave-body"></div>
 </div>
 
+<!-- ── HELP (how do I…?) ── -->
+<div id="screen-help">
+  <div class="lv-topbar">
+    <div style="display:flex;align-items:center">
+      <div><span class="app-store-label">Help</span><span class="app-store-tag" id="help-shop"></span></div>
+    </div>
+    <button class="btn-logout" onclick="closeHelp()">Close</button>
+  </div>
+  <div class="lv-body" id="help-body"></div>
+</div>
 <!-- ── OWNER (approve leave) ── -->
 <div id="screen-owner">
   <div class="lv-topbar">
@@ -1480,6 +1506,7 @@ function showApp() {
 function appLogout() {
   try { localStorage.removeItem('burmelin_session'); } catch(e){}
   document.getElementById('screen-leave').classList.remove('active');
+  document.getElementById('screen-help').classList.remove('active');
   document.getElementById('screen-owner').classList.remove('active');
   OWNER_DATA = null; LEAVE_ME = null; OWNER_TAB = 'leave'; OWNER_EDIT = null; STOCK_DATA = null; rcClose(true);
   cacheClear();
@@ -2935,6 +2962,59 @@ function lvStatus(st) { return '<span class="lv-st ' + lvEsc(st) + '">' + (LEAVE
 function leaveSaved() { try { return JSON.parse(localStorage.getItem(LEAVE_KEY) || 'null'); } catch (e) { return null; } }
 function leaveKeep(token, name) { try { localStorage.setItem(LEAVE_KEY, JSON.stringify({ token: token, name: name })); } catch (e) {} }
 function leaveForget() { try { localStorage.removeItem(LEAVE_KEY); } catch (e) {} LEAVE_ME = null; }
+
+// ── HELP ("How do I…?") ──────────────────────────────────────────────
+// Each shop login sees only its own topics: b = Burmelin, n = Nana, p = Palladium.
+// Every step is [English, Burmese]. **word** = a button name, shown in bold.
+// Owner's exchange rule (3 Dec 2026): refund the old item on its receipt, then ring up the new item as a
+// new sale with the same payment type. Change the words here; nothing else needs to change.
+var HELP_GROUPS = { pos: ['At the POS (Loyverse)', 'POS (Loyverse) တွင်'], app: ['In this app', 'ဒီ app တွင်'], wrong: ['When something looks wrong', 'တစ်ခုခု မှားနေပုံရရင်'] };
+var HELP = [{"g": "pos","shops": ["b","n"],"t": ["Exchange: same price (other size or colour)","အလဲအလှယ်: ဈေးတူ (အရွယ်/အရောင် ပြောင်း)"],"steps": [["Find the old receipt: POS **☰ Menu** → **Receipts** → tap the receipt.","ဘောင်ချာဟောင်းကို ရှာပါ: POS **☰ Menu** → **Receipts** → ဘောင်ချာကို နှိပ်ပါ။"],["Tap **Refund**, tap the item the customer brings back, then tap **Refund** at the bottom.","**Refund** ကိုနှိပ်ပါ၊ ဖောက်သည် ပြန်ယူလာသော ပစ္စည်းကို နှိပ်ပြီး အောက်ခြေရှိ **Refund** ကို နှိပ်ပါ။"],["Ring up the new item as a new sale with the **same payment type** as the old receipt (Card → Card, Cash → Cash).","ပစ္စည်းအသစ်ကို အရောင်းအသစ်အဖြစ် ထည့်ပါ။ ငွေပေးချေမှု အမျိုးအစား **အတူတူ** ဖြစ်ရမည် (Card ဆိုရင် Card၊ Cash ဆိုရင် Cash)။"],["No money changes hands. Do **not** use the card machine.","ငွေ ပေးစရာ ယူစရာ မရှိပါ။ ကတ်စက်ကို **မသုံးပါနှင့်**။"]]},
+  {"g": "pos","shops": ["b","n"],"t": ["Exchange: different price","အလဲအလှယ်: ဈေးမတူ"],"steps": [["Do steps 1 to 3 of the same-price exchange.","ဈေးတူ အလဲအလှယ်၏ အဆင့် ၁ မှ ၃ အထိ လုပ်ပါ။"],["New item costs more: the customer pays the extra.","ပစ္စည်းအသစ်က ပိုဈေးကြီးရင် ဖောက်သည်က ပိုသောငွေကို ပေးရမည်။"],["New item costs less: always give the difference back in **cash**, even if the customer paid by card.","ပစ္စည်းအသစ်က ဈေးသက်သာရင် ကွာခြားငွေကို အမြဲ **ငွေသား** ဖြင့် ပြန်ပေးပါ (ကတ်ဖြင့် ပေးခဲ့လျှင်လည်း)။"]]},
+  {"g": "pos","shops": ["b","n"],"t": ["Full refund (item back, nothing new)","ငွေပြန်အမ်း (ပစ္စည်းပြန်ယူ၊ အသစ်မယူ)"],"steps": [["Call the owner first.","ပိုင်ရှင်ကို အရင်ခေါ်ပါ။"],["POS **☰ Menu** → **Receipts** → tap the receipt → **Refund**.","POS **☰ Menu** → **Receipts** → ဘောင်ချာ → **Refund**။"],["Tap the item(s), then **Refund** at the bottom. The receipt now shows a red **Refund**.","ပစ္စည်း(များ)ကို နှိပ်ပြီး အောက်ခြေ **Refund** ကို နှိပ်ပါ။ ဘောင်ချာတွင် အနီရောင် **Refund** ပေါ်လာမည်။"],["Give the money back the way the customer paid.","ဖောက်သည် ပေးခဲ့သည့်နည်းအတိုင်း ငွေပြန်ပေးပါ။"]]},
+  {"g": "pos","shops": ["b","n"],"t": ["Wrong payment type (pressed Cash, it was Card)","ငွေပေးချေမှု မှားနှိပ်မိ (Card ကို Cash နှိပ်မိ)"],"steps": [["Refund the whole receipt (see Full refund).","ဘောင်ချာတစ်ခုလုံးကို Refund လုပ်ပါ (ငွေပြန်အမ်း ကိုကြည့်ပါ)။"],["Ring up the same items again with the right payment type.","ပစ္စည်းတွေကို မှန်ကန်သော ငွေပေးချေမှု အမျိုးအစားဖြင့် ပြန်ထည့်ပါ။"],["Tell the owner the receipt number the same day.","ဘောင်ချာနံပါတ်ကို ထိုနေ့မှာပဲ ပိုင်ရှင်ကို ပြောပါ။"]]},
+  {"g": "pos","shops": ["b","n"],"t": ["Salary advance","လစာကြိုထုတ်"],"steps": [["POS: open the shift menu and choose **Pay out**.","POS: shift menu ကိုဖွင့်ပြီး **Pay out** ကို ရွေးပါ။"],["Type the amount.","ငွေပမာဏကို ရိုက်ထည့်ပါ။"],["In the note write your name + Advance, for example **Sunil Advance**. Nothing else in the note.","မှတ်ချက်တွင် သင့်နာမည် + Advance ဟု ရေးပါ။ ဥပမာ **Sunil Advance**။ အခြားစာ မရေးပါနှင့်။"],["The advance is taken off your next pay.","ကြိုထုတ်ငွေကို နောက်လစာမှ နုတ်ပါမည်။"]]},
+  {"g": "pos","shops": ["b","n"],"t": ["Clock in and clock out","အလုပ်ဝင်/ထွက် မှတ်ခြင်း"],"steps": [["When you arrive: POS **Time clock** → your name → **Clock in**.","ရောက်ရောက်ချင်း: POS **Time clock** → သင့်နာမည် → **Clock in**။"],["When you leave: same place → **Clock out**.","ပြန်ခါနီး: အဲ့နေရာမှာပဲ → **Clock out**။"],["Forgot? Tell the owner the same day. Your hours come from this.","မေ့သွားရင် ထိုနေ့မှာပဲ ပိုင်ရှင်ကို ပြောပါ။ သင့်အလုပ်ချိန်ကို ဒီကနေ တွက်ပါသည်။"]]},
+  {"g": "app","shops": ["b","n"],"t": ["Ask for leave","ခွင့်တောင်းခြင်း"],"steps": [["Tap **Leave** at the top → tap your name → type **Your PIN** → **Continue**.","အပေါ်က **Leave** ကိုနှိပ် → သင့်နာမည် → **Your PIN** ရိုက် → **Continue**။"],["Choose **Day off** or **Sick leave**, then **Full day** or **Half day** (**First half** / **Second half**).","**Day off** သို့မဟုတ် **Sick leave** ရွေးပါ၊ ပြီးရင် **Full day** သို့မဟုတ် **Half day** (**First half** / **Second half**)။"],["Pick the date(s) → **Send request**. The owner approves or declines.","ရက်စွဲ ရွေး → **Send request**။ ပိုင်ရှင်က ခွင့်ပြု/ငြင်းပါမည်။"],["Sick leave can start today, up to 7 days in one request.","နေမကောင်းခွင့်ကို ယနေ့ကစ ယူနိုင်ပြီး တစ်ကြိမ်လျှင် ၇ ရက်အထိ ယူနိုင်သည်။"]]},
+  {"g": "app","shops": ["b","n"],"t": ["Check my shop stock","ကိုယ့်ဆိုင် stock ကြည့်ခြင်း"],"steps": [["Bottom bar **My Store** → **Stock**. Type a code (e.g. T9027) in the search box.","အောက်ခြေ **My Store** → **Stock**။ ရှာဖွေရန်အကွက်တွင် ကုဒ် (ဥပမာ T9027) ရိုက်ပါ။"],["Colours: grey = 0 left, yellow = 1 left.","အရောင်: မီးခိုး = ၀၊ အဝါ = ၁ ခုကျန်။"],["**Sold (7 days)** shows what sold this week.","**Sold (7 days)** တွင် ဒီအပတ် ရောင်းပြီးသည်များကို ပြသည်။"]],"note": {"b": ["Bicasso 1 and Bicasso 2 share one Burmelin stock, so you see one number for both.","Bicasso 1 နှင့် Bicasso 2 သည် Burmelin stock တစ်ခုတည်း ဖြစ်သည်။ နံပါတ်တစ်ခုတည်းသာ မြင်ရမည်။"],"n": ["Old items without sizes (BZ001 to BZ004, FD28001) show only a total: check those on the shelf. FD9039 and T9039 are the same item.","ဆိုဒ်မရှိသော ပစ္စည်းဟောင်းများ (BZ001–BZ004၊ FD28001) ကို စုစုပေါင်းသာ ပြသည်။ စင်ပေါ်မှာ စစ်ပါ။ FD9039 နှင့် T9039 သည် ပစ္စည်းတစ်ခုတည်း ဖြစ်သည်။"]}},
+  {"g": "app","shops": ["b","n"],"t": ["Find a code in every shop","ဆိုင်အားလုံးတွင် ကုဒ်ရှာခြင်း"],"steps": [["Bottom bar **All Stores** → type code, colour or size.","အောက်ခြေ **All Stores** → ကုဒ်၊ အရောင် သို့မဟုတ် ဆိုဒ် ရိုက်ပါ။"],["You see Burmelin, Nana and Pal (Palladium). Lines with 0 everywhere are hidden.","Burmelin၊ Nana နှင့် Pal (Palladium) ကို မြင်ရမည်။ နေရာတိုင်းမှာ ၀ ဖြစ်သော စာကြောင်းများကို ဝှက်ထားသည်။"],["\"No stock anywhere\" means all three have 0.","\"No stock anywhere\" ဆိုလျှင် သုံးနေရာလုံးတွင် ၀ ဖြစ်သည်။"]]},
+  {"g": "app","shops": ["b"],"t": ["Order from Palladium (Restock)","Palladium မှ မှာယူခြင်း (Restock)"],"steps": [["Bottom bar **Order** → **Restock**.","အောက်ခြေ **Order** → **Restock**။"],["The list shows every size below **4 pieces** (orders on the way are counted).","**၄ ခု** အောက် ရောက်နေသော ဆိုဒ်တိုင်းကို ပြသည် (လမ်းပေါ်ရောက်နေသော order များကို ထည့်တွက်ပြီး)။"],["Tap **＋ Add** on a product → check **Order Summary** → **Submit Order**.","ပစ္စည်းပေါ်က **＋ Add** နှိပ် → **Order Summary** စစ် → **Submit Order**။"],["Need something not on the list? Use **Simple** or **Grid**, then **＋ Add to Order**.","စာရင်းထဲမပါသော ပစ္စည်းလိုရင် **Simple** သို့မဟုတ် **Grid** ကိုသုံးပြီး **＋ Add to Order**။"]]},
+  {"g": "app","shops": ["n"],"t": ["Order from Palladium (Restock)","Palladium မှ မှာယူခြင်း (Restock)"],"steps": [["Bottom bar **Order** → **Restock**.","အောက်ခြေ **Order** → **Restock**။"],["The list shows every size below **2 pieces** (orders on the way are counted).","**၂ ခု** အောက် ရောက်နေသော ဆိုဒ်တိုင်းကို ပြသည် (လမ်းပေါ်ရောက်နေသော order များကို ထည့်တွက်ပြီး)။"],["Tap **＋ Add** on a product → check **Order Summary** → **Submit Order**.","ပစ္စည်းပေါ်က **＋ Add** နှိပ် → **Order Summary** စစ် → **Submit Order**။"],["Need something not on the list? Use **Simple** or **Grid**, then **＋ Add to Order**.","စာရင်းထဲမပါသော ပစ္စည်းလိုရင် **Simple** သို့မဟုတ် **Grid** ကိုသုံးပြီး **＋ Add to Order**။"]]},
+  {"g": "app","shops": ["b"],"t": ["When a delivery arrives","ပစ္စည်းရောက်လာသောအခါ"],"steps": [["Count the pieces against the order.","ပစ္စည်းများကို order နှင့် တိုက်စစ်ပါ။"],["Do not add them in Loyverse: the app adds them when Palladium taps **Send to Store**.","Loyverse တွင် ကိုယ်တိုင် မထည့်ရပါ။ Palladium က **Send to Store** နှိပ်သည့်အခါ app က ထည့်ပေးသည်။"],["Pieces missing or extra? Tell the owner and Palladium the same day.","ပစ္စည်း လိုနေ/ပိုနေရင် ထိုနေ့မှာပဲ ပိုင်ရှင်နှင့် Palladium ကို ပြောပါ။"]]},
+  {"g": "app","shops": ["n"],"t": ["When a delivery arrives","ပစ္စည်းရောက်လာသောအခါ"],"steps": [["Count the pieces against the order.","ပစ္စည်းများကို order နှင့် တိုက်စစ်ပါ။"],["Tell the owner it arrived, so the pieces are added to Nana in Loyverse.","ပစ္စည်းရောက်ကြောင်း ပိုင်ရှင်ကို ပြောပါ။ Loyverse ထဲ Nana သို့ ထည့်ပေးပါမည်။"],["Pieces missing or extra? Tell the owner and Palladium the same day.","ပစ္စည်း လိုနေ/ပိုနေရင် ထိုနေ့မှာပဲ ပိုင်ရှင်နှင့် Palladium ကို ပြောပါ။"]]},
+  {"g": "app","shops": ["p"],"t": ["Send a shop order","ဆိုင် order ပို့ခြင်း"],"steps": [["Bottom bar **Orders** → **Pending**. Open the order.","အောက်ခြေ **Orders** → **Pending**။ order ကို ဖွင့်ပါ။"],["Pack it. Change anything with **Edit** → **💾 Save**. **Invoice** prints the list.","ထုပ်ပိုးပါ။ ပြင်ရန် **Edit** → **💾 Save**။ **Invoice** က စာရင်းကို print ထုတ်သည်။"],["Burmelin order: tap **Send to Store**. Other orders: **Mark Done**.","Burmelin order: **Send to Store** နှိပ်ပါ။ အခြား order: **Mark Done**။"]]},
+  {"g": "app","shops": ["p"],"t": ["Check a Burmelin order reached Loyverse","Burmelin order Loyverse ထဲ ရောက်မရောက် စစ်ခြင်း"],"steps": [["**✓ Added to Burmelin in Loyverse** under the order = done.","order အောက်တွင် **✓ Added to Burmelin in Loyverse** = ပြီးပါပြီ။"],["**Adding to Loyverse…** = wait. If it stays, call the owner. Do not add by hand.","**Adding to Loyverse…** = စောင့်ပါ။ ကြာနေရင် ပိုင်ရှင်ကို ခေါ်ပါ။ ကိုယ်တိုင် မထည့်ပါနှင့်။"],["**Not added to Loyverse** = tap **Add to Loyverse** once.","**Not added to Loyverse** = **Add to Loyverse** ကို တစ်ကြိမ် နှိပ်ပါ။"]]},
+  {"g": "app","shops": ["p"],"t": ["Record a sale","အရောင်း မှတ်ခြင်း"],"steps": [["Bottom bar **Cash** → **+ Sale**.","အောက်ခြေ **Cash** → **+ Sale**။"],["Pick item, colour, size; set quantity and price per piece → **Add to sale**. More items: **Add another item**.","ပစ္စည်း၊ အရောင်၊ ဆိုဒ် ရွေး၊ အရေအတွက်နှင့် တစ်ခုဈေး ထည့် → **Add to sale**။ နောက်တစ်ခု: **Add another item**။"],["Choose **Cash**, **Bank** or **Not paid yet** (then type who will pay) → **Save sale**.","**Cash**၊ **Bank** သို့မဟုတ် **Not paid yet** (ပေးမည့်သူ နာမည်ရေး) ရွေး → **Save sale**။"],["When an unpaid customer pays: **Mark paid** → **Paid cash** or **Paid to bank**.","မပေးရသေးသူ ပေးတဲ့အခါ: **Mark paid** → **Paid cash** သို့မဟုတ် **Paid to bank**။"],["Spent drawer money? **− Expense** → **Save expense**.","ဗီရိုထဲက ငွေ သုံးရင် **− Expense** → **Save expense**။"]]},
+  {"g": "app","shops": ["p"],"t": ["Recount warehouse stock","ဂိုဒေါင် stock ပြန်ရေခြင်း"],"steps": [["Bottom bar **Stock** → open the product → **✏️ Recount**.","အောက်ခြေ **Stock** → ပစ္စည်းဖွင့် → **✏️ Recount**။"],["Type the pieces on the shelf for each size you change.","ပြောင်းသော ဆိုဒ်တိုင်းအတွက် စင်ပေါ်က အရေအတွက် ရိုက်ပါ။"],["Pick why (**Recount**, **New delivery**, **Damaged**, **Found**, **Fix a mistake**) and **Who counted?**","အကြောင်းရင်း ရွေးပါ (**Recount**၊ **New delivery**၊ **Damaged**၊ **Found**၊ **Fix a mistake**) နှင့် **Who counted?**"],["Tap **Review** → check → **Save to Palladium Stock**. Every change is kept in **🕘 History**.","**Review** → စစ် → **Save to Palladium Stock**။ ပြောင်းလဲမှုတိုင်းကို **🕘 History** တွင် သိမ်းထားသည်။"]]},
+  {"g": "app","shops": ["p"],"t": ["See shop stock","ဆိုင် stock ကြည့်ခြင်း"],"steps": [["Bottom bar **Retail** shows Burmelin and Nana stock from Loyverse.","အောက်ခြေ **Retail** တွင် Loyverse မှ Burmelin နှင့် Nana stock ကို ပြသည်။"],["Tap **Refresh** for the newest numbers.","နောက်ဆုံးနံပါတ်အတွက် **Refresh** နှိပ်ပါ။"]]},
+  {"g": "wrong","shops": ["b","n","p"],"t": ["Stock number looks wrong","stock နံပါတ် မှားနေပုံရရင်"],"steps": [["Tap **Refresh**. The app can be up to 10 minutes behind Loyverse.","**Refresh** ကို နှိပ်ပါ။ app က Loyverse ထက် ၁၀ မိနစ်အထိ နောက်ကျနိုင်ပါသည်။"],["Still wrong? Count the shelf, then send the owner: code, colour, size, app number, shelf number.","မှားနေသေးရင် စင်ပေါ်က အရေအတွက်ကို ရေတွက်ပြီး ပိုင်ရှင်ကို ပို့ပါ: ကုဒ်၊ အရောင်၊ ဆိုဒ်၊ app နံပါတ်၊ စင်ပေါ်နံပါတ်။"],["Do not change stock numbers in Loyverse yourself.","Loyverse တွင် stock နံပါတ်ကို ကိုယ်တိုင် မပြောင်းပါနှင့်။"]]},
+  {"g":"wrong","shops":["b","n","p"],"t":["Who to call","ဘယ်သူ့ကို ခေါ်ရမလဲ"],"steps":[["Not sure what to do? Call **Sonu**.","ဘာလုပ်ရမှန်း မသေချာရင် **Sonu** ကို ခေါ်ပါ။"]]}];
+function helpShop() {
+  if (!SESSION_STORE) return '';
+  return SESSION_STORE.isPalladium ? 'p' : (SESSION_STORE.name === 'Bicasso Nana' ? 'n' : 'b');
+}
+function helpText(s) { return lvEsc(s).replace(/\*\*(.+?)\*\*/g, '<b>$1</b>'); }
+function helpHtml(shop) {
+  var html = '<p class="hp-intro">Tap a question to see the steps.<br>မေးခွန်းကို နှိပ်ပြီး အဆင့်များကို ကြည့်ပါ။</p>', last = '';
+  HELP.forEach(function(t) {
+    if (t.shops.indexOf(shop) === -1) return;
+    if (t.g !== last) { last = t.g; html += '<div class="hp-group">' + HELP_GROUPS[t.g][0] + ' · <span>' + HELP_GROUPS[t.g][1] + '</span></div>'; }
+    html += '<details class="hp-card"><summary><div>' + helpText(t.t[0]) + '<small>' + helpText(t.t[1]) + '</small></div></summary><ol class="hp-steps">'
+      + t.steps.map(function(s) { return '<li>' + helpText(s[0]) + '<span>' + helpText(s[1]) + '</span></li>'; }).join('') + '</ol>';
+    var n = t.note && t.note[shop];
+    if (n) html += '<div class="hp-note">' + helpText(n[0]) + '<span>' + helpText(n[1]) + '</span></div>';
+    html += '</details>';
+  });
+  return html;
+}
+function openHelp() {
+  var shop = helpShop();
+  document.getElementById('help-shop').textContent = shop === 'p' ? 'Palladium' : shop === 'n' ? 'Nana' : 'Burmelin';
+  document.getElementById('help-body').innerHTML = helpHtml(shop);
+  document.getElementById('help-body').scrollTop = 0;
+  document.getElementById('screen-help').classList.add('active');
+}
+function closeHelp() { document.getElementById('screen-help').classList.remove('active'); }
 
 function openLeave() {
   document.getElementById('screen-leave').classList.add('active');
