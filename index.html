@@ -15,7 +15,7 @@
 <title>Burmelin Office</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wght@400;500;600;700&family=Caladea:ital,wght@0,700;1,400&display=swap">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wght@400;500;600;700&family=Caladea:ital,wght@0,700;1,400&family=Noto+Sans+Myanmar:wght@400;700&display=swap">
 <style>
 *{box-sizing:border-box;margin:0;padding:0}
 :root{--blue:#0054A5;--deep:#003D7A;--ink:#111118;--linen:#F7F5F1;--flax:#CFC5B3;--stone:#6D6A65;--brass:#C9A96E;--line:#E4DFD6;--sunk:#EFEBE4;--good:#1D6E46;--bad:#A8261D;--warn:#8A6A2E;
@@ -492,6 +492,8 @@ tbody tr:last-child td{border-bottom:none}
 .hp-intro{font-size:.8rem;color:var(--stone);margin:0 2px 12px;line-height:1.45}
 .hp-group{font-size:.68rem;font-weight:700;color:var(--stone);text-transform:uppercase;letter-spacing:.2em;margin:18px 2px 8px}
 .hp-group span{letter-spacing:0;text-transform:none}   /* spacing breaks Burmese letters apart */
+/* Burmese (Unicode): a real Myanmar font, so phones without one still show it right */
+[lang=my]{font-family:'Noto Sans Myanmar','Myanmar Text','Myanmar Sangam MN','Padauk',sans-serif;letter-spacing:0;line-height:1.75}
 .hp-card{background:#fff;border-radius:12px;margin-bottom:8px;box-shadow:0 1px 5px rgba(0,0,0,.07);overflow:hidden}
 .hp-card summary{list-style:none;cursor:pointer;padding:12px 14px;font-weight:700;font-size:.92rem;color:var(--ink);display:flex;gap:8px;align-items:flex-start}
 .hp-card summary::-webkit-details-marker{display:none}
@@ -2995,14 +2997,14 @@ function helpShop() {
 }
 function helpText(s) { return lvEsc(s).replace(/\*\*(.+?)\*\*/g, '<b>$1</b>'); }
 function helpHtml(shop) {
-  var html = '<p class="hp-intro">Tap a question to see the steps.<br>မေးခွန်းကို နှိပ်ပြီး အဆင့်များကို ကြည့်ပါ။</p>', last = '';
+  var html = '<p class="hp-intro">Tap a question to see the steps.<br><span lang="my">မေးခွန်းကို နှိပ်ပြီး အဆင့်များကို ကြည့်ပါ။</span></p>', last = '';
   HELP.forEach(function(t) {
     if (t.shops.indexOf(shop) === -1) return;
-    if (t.g !== last) { last = t.g; html += '<div class="hp-group">' + HELP_GROUPS[t.g][0] + ' · <span>' + HELP_GROUPS[t.g][1] + '</span></div>'; }
-    html += '<details class="hp-card"><summary><div>' + helpText(t.t[0]) + '<small>' + helpText(t.t[1]) + '</small></div></summary><ol class="hp-steps">'
-      + t.steps.map(function(s) { return '<li>' + helpText(s[0]) + '<span>' + helpText(s[1]) + '</span></li>'; }).join('') + '</ol>';
+    if (t.g !== last) { last = t.g; html += '<div class="hp-group">' + HELP_GROUPS[t.g][0] + ' · <span lang="my">' + HELP_GROUPS[t.g][1] + '</span></div>'; }
+    html += '<details class="hp-card"><summary><div>' + helpText(t.t[0]) + '<small lang="my">' + helpText(t.t[1]) + '</small></div></summary><ol class="hp-steps">'
+      + t.steps.map(function(s) { return '<li>' + helpText(s[0]) + '<span lang="my">' + helpText(s[1]) + '</span></li>'; }).join('') + '</ol>';
     var n = t.note && t.note[shop];
-    if (n) html += '<div class="hp-note">' + helpText(n[0]) + '<span>' + helpText(n[1]) + '</span></div>';
+    if (n) html += '<div class="hp-note">' + helpText(n[0]) + '<span lang="my">' + helpText(n[1]) + '</span></div>';
     html += '</details>';
   });
   return html;
