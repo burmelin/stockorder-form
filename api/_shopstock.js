@@ -156,6 +156,27 @@ function salesMoney(receipts, shopOf, tz) {
 // so it can be added by hand. Returns { updates: [{ variant_id, store_id, stock_after }], pcs, missing }.
 // Loyverse sets a stock level (it doesn't add), so stock_after = what Loyverse has now + the delivery.
 function planReceive(idx, levels, lines, storeId) {
+  const find = variantFinder(idx);
+  const have = new Map();
+  for (const lv of levels || []) if (!storeId || lv.store_id === storeId) have.set(lv.variant_id, Number(lv.in_stock) || 0);
+  const add = new Map(), missing = [];
+  let pcs = 0;
+  for (const l of lines || []) {
+    const qty = parseInt(l.qty, 10) || 0;
+    if (qty <= 0) continue;
+    const vid = find(l, have);
+    if (!vid) { missing.push(`${l.label || `${l.pid} · Colour ${l.col} · Size ${l.sz}`} ×${qty}`); continue; }
+    add.set(vid, (add.get(vid) || 0) + qty);
+    pcs += qty;
+  }
+  const updates = [...add].map(([variant_id, qty]) => ({ variant_id, store_id: storeId, stock_after: (have.get(variant_id) || 0) + qty }));
+  return { updates, pcs, missing };
+}
+
+// Product / colour / size -> the Loyverse variant, read the same way as the stock screens.
+// Returns find(line, have): have = Map of variant_id -> stock in the store (a variant the store
+// already holds is picked first when two items read the same).
+function variantFinder(idx) {
   const norm = (v) => String(v == null ? '' : v).trim().toUpperCase();
   const loose = (v) => norm(v).replace(/#$/, '');
   const exact = new Map(), rough = new Map();
@@ -166,21 +187,63 @@ function planReceive(idx, levels, lines, storeId) {
       m.get(key).push(vid);
     }
   }
-  const have = new Map();
-  for (const lv of levels || []) if (!storeId || lv.store_id === storeId) have.set(lv.variant_id, Number(lv.in_stock) || 0);
-  const pick = (list) => (list || []).find((v) => have.has(v)) || (list || [])[0];
-  const add = new Map(), missing = [];
+  return function find(l, have) {
+    const pick = (list) => (list || []).find((v) => have && have.has(v)) || (list || [])[0];
+    return pick(exact.get(`${norm(l.pid)}|${norm(l.col)}|${norm(l.sz)}`)) || pick(rough.get(`${norm(l.pid)}|${loose(l.col)}|${norm(l.sz)}`));
+  };
+}
+
+// A move between the two shops (Burmelin <-> Nana, 4 Dec 2026) -> new Loyverse stock levels for both.
+// lines: [{ pid, col, sz, qty }] for items with sizes, or [{ name, qty }] for a "total only" item
+// (one stock number, matched by its Loyverse name). fromLevels / toLevels: GET /inventory rows.
+// All or nothing: if any line is not in Loyverse, or the sending shop has fewer pieces than it
+// sends, nothing is planned and problems says why (the pieces are in a bag: half a move is worse
+// than none). Returns { updates, pcs, problems }; updates take off at fromId and add at toId.
+function planTransfer(idx, fromLevels, toLevels, lines, fromId, toId) {
+  const find = variantFinder(idx);
+  const stockIn = (levels, id) => {
+    const m = new Map();
+    for (const lv of levels || []) if (lv.store_id === id) m.set(lv.variant_id, Number(lv.in_stock) || 0);
+    return m;
+  };
+  const from = stockIn(fromLevels, fromId), to = stockIn(toLevels, toId);
+  const byName = new Map();   // total-only items: name -> [variant ids]
+  for (const [vid, p] of idx) {
+    if (p.kind !== 'total' && p.kind !== 'old') continue;
+    const k = clean(p.name).toUpperCase();
+    if (!byName.has(k)) byName.set(k, []);
+    byName.get(k).push(vid);
+  }
+  const move = new Map(), label = new Map(), problems = [];
   let pcs = 0;
   for (const l of lines || []) {
     const qty = parseInt(l.qty, 10) || 0;
     if (qty <= 0) continue;
-    const vid = pick(exact.get(`${norm(l.pid)}|${norm(l.col)}|${norm(l.sz)}`)) || pick(rough.get(`${norm(l.pid)}|${loose(l.col)}|${norm(l.sz)}`));
-    if (!vid) { missing.push(`${l.label || `${l.pid} · Colour ${l.col} · Size ${l.sz}`} ×${qty}`); continue; }
-    add.set(vid, (add.get(vid) || 0) + qty);
+    const sized = clean(l.pid) && clean(l.sz);
+    const text = sized ? `${clean(l.pid)} · Colour ${clean(l.col)} · Size ${clean(l.sz)}` : clean(l.name);
+    let vid;
+    if (sized) vid = find(l, from);
+    else {
+      const list = byName.get(clean(l.name).toUpperCase()) || [];
+      if (list.length > 1) { problems.push(`${text}: has sizes in Loyverse, move it by hand`); continue; }
+      vid = list[0];
+    }
+    if (!vid) { problems.push(`${text || 'An item'}: not found in Loyverse`); continue; }
+    move.set(vid, (move.get(vid) || 0) + qty);
+    label.set(vid, text);
     pcs += qty;
   }
-  const updates = [...add].map(([variant_id, qty]) => ({ variant_id, store_id: storeId, stock_after: (have.get(variant_id) || 0) + qty }));
-  return { updates, pcs, missing };
+  for (const [vid, qty] of move) {
+    const has = from.get(vid) || 0;
+    if (has < qty) problems.push(`${label.get(vid)}: Loyverse shows only ${Math.max(0, has)}, you are sending ${qty}`);
+  }
+  if (problems.length) return { updates: [], pcs: 0, problems };
+  const updates = [];
+  for (const [vid, qty] of move) {
+    updates.push({ variant_id: vid, store_id: fromId, stock_after: (from.get(vid) || 0) - qty });
+    updates.push({ variant_id: vid, store_id: toId, stock_after: (to.get(vid) || 0) + qty });
+  }
+  return { updates, pcs, problems };
 }
 
 // The two shop stores and which staff-app shop each till belongs to.
@@ -203,4 +266,4 @@ function tillShops(devices) {
   return mapDevices(devices, ['Bicasso 1', 'Bicasso 2', 'Bicasso Nana']).map;
 }
 
-module.exports = { CODE_MAP, codeMap, parseVariant, variantIndex, buildStock, salesLines, salesMoney, planReceive, STORES, STORE_SHOP, storeIds, tillShops };
+module.exports = { CODE_MAP, codeMap, parseVariant, variantIndex, buildStock, salesLines, salesMoney, planReceive, planTransfer, variantFinder, STORES, STORE_SHOP, storeIds, tillShops };

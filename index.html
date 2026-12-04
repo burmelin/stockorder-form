@@ -67,6 +67,33 @@ button,input,select,textarea{font-family:inherit}
 .ms-tabs{display:flex;background:var(--sunk);border-radius:10px;padding:4px;gap:2px;margin-bottom:14px}
 .mstab{flex:1;padding:9px 4px;background:none;border:none;border-radius:7px;font-size:.8rem;font-weight:600;color:var(--stone);cursor:pointer;transition:background .15s,color .15s}
 .mstab.active{background:#fff;color:var(--ink);font-weight:700;box-shadow:0 1px 3px rgba(17,17,24,.12)}
+/* Send to the other shop (Burmelin <-> Nana) */
+.snd-intro{font-size:.82rem;color:var(--stone);margin:0 2px 10px;line-height:1.4}
+.snd-bag{background:#fff;border:2px solid var(--blue);border-radius:12px;padding:12px 14px;margin-bottom:12px}
+.snd-bag h3{margin:0 0 8px;font-size:.95rem;display:flex;justify-content:space-between;align-items:baseline}
+.snd-bag h3 span{font-size:.78rem;color:var(--stone);font-weight:600}
+.snd-line{display:flex;align-items:center;gap:8px;padding:7px 0;border-top:1px solid #F0ECE6;font-size:.86rem}
+.snd-line .w{flex:1;min-width:0}
+.snd-line button{width:34px;height:34px;border-radius:8px;border:1px solid var(--line);background:var(--sunk);font-size:1.1rem;font-weight:700;color:var(--ink);cursor:pointer}
+.snd-line button:disabled{opacity:.35}
+.snd-line b.n{min-width:22px;text-align:center;font-size:1rem}
+.snd-check{background:var(--sunk);border-radius:10px;padding:10px 12px;margin-top:10px;font-size:.84rem;line-height:1.45}
+.snd-msg{margin-top:8px;font-size:.84rem;line-height:1.4;color:var(--ink)}
+.snd-msg.err{color:var(--bad)}
+.snd-row2{display:flex;gap:8px;margin-top:10px}
+.snd-row2 .btn-submit{margin-top:0}
+.snd-back{flex:0 0 32%;padding:15px 6px;border-radius:8px;border:1px solid var(--line);background:#fff;font-weight:700;font-size:.95rem;color:var(--ink);cursor:pointer}
+button.sg-chip{font:inherit;cursor:pointer;position:relative}
+button.sg-chip.picked{border:2px solid var(--blue);background:#EAF1F9}
+button.sg-chip i{position:absolute;top:-7px;right:-5px;background:var(--blue);color:#fff;font-style:normal;font-size:.66rem;font-weight:700;border-radius:999px;padding:1px 6px}
+button.sg-chip:disabled{opacity:.45;cursor:default}
+.snd-tot{display:flex;align-items:center;gap:10px;padding:10px 12px;border-top:1px solid #F0ECE6;font-size:.86rem}
+.snd-tot span{flex:1}
+.snd-tot button{padding:7px 12px;border-radius:8px;border:1px solid var(--blue);background:#fff;color:var(--blue);font-weight:700;cursor:pointer}
+.snd-tot button:disabled{opacity:.4}
+.snd-recent{margin-top:18px}
+.snd-recent .sg-card>summary{font-size:.84rem}
+.snd-item{padding:6px 14px;font-size:.82rem;border-top:1px solid #F0ECE6;display:flex;justify-content:space-between}
 
 /* ── STORES PANEL ── */
 .stores-header{padding:14px 14px 6px;font-size:.68rem;font-weight:700;color:var(--stone);text-transform:uppercase;letter-spacing:.2em}
@@ -703,6 +730,7 @@ tbody tr:last-child td{border-bottom:none}
         <div class="ms-tabs">
           <button class="mstab active" id="sp-tab-mystock" onclick="switchStoreTab('mystock')">Stock</button>
           <button class="mstab" id="sp-tab-sold" onclick="switchStoreTab('sold')">Sold (7 days)</button>
+          <button class="mstab" id="sp-tab-send" onclick="switchStoreTab('send')">Send</button>
         </div>
         <div id="pal-order-filter-tabs">
           <button class="pal-filter-tab active" data-pf="all" onclick="palFilterOrders('all')">All <span id="pal-cnt-all">0</span></button>
@@ -1266,8 +1294,8 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') {
   // Only reads and repeat-safe writes may be auto-retried; a retried write could apply twice
   // Writes get longer before giving up: a false 'connection error' while the server is still working leads to re-taps
   var WRITES = { ownerSaveStaff:1, ownerDeleteStaff:1, leaveSignIn:1, leaveRequest:1, leaveCancel:1, ownerDecideLeave:1, ownerAddLeave:1, ownerEditLeave:1, ownerRemoveLeave:1, submitOrder:1, sendInvoice:1, deleteOrder:1, editOrderItems:1, markDone:1, palladiumSell:1, palladiumRecount:1, generateMasterSheet:1 };
-  var RETRY_OK = { verifyOwner:1, leaveStaffList:1, leaveMine:1, ownerLeave:1, getInventory:1, getAllRetailStock:1, getStockHistory:1, getSalesReport:1, palladiumCounters:1, palladiumRecount:1, getOrders:1, getStoreStock:1, getStoreBundle:1, verifyRetailStore:1, getSalesToday:1, palladiumSell:1, markDone:1, submitOrder:1 };
-  var POST_ARGS = { ownerSaveStaff:['staff'], ownerDeleteStaff:['id'], verifyOwner:['password'], leaveStaffList:[], leaveSignIn:['staffId','pin'], leaveMine:['staffToken'], leaveRequest:['staffToken','type','dates','reason','half'], leaveCancel:['staffToken','requestId'], ownerLeave:[], ownerDecideLeave:['requestId','decision','note'], ownerAddLeave:['staffId','type','dates','reason','half'], ownerEditLeave:['requestId','staffId','type','dates','reason','half'], ownerRemoveLeave:['requestId'], getInventory:[], getAllRetailStock:[], getStockHistory:['store','productId'], getSalesReport:['days'], getOrders:['password'], submitOrder:['order'], sendInvoice:['orderId','password'], deleteOrder:['orderId','password'], editOrderItems:['orderId','newItems','password'], markDone:['orderId','password'], verifyRetailStore:['storeName','password','withData'], getStoreBundle:['storeName'], getStoreStock:['storeName'], palladiumSell:['items','saleId'], palladiumCounters:[], palladiumRecount:['lines','reason','note','countedBy','recountId'], getSalesToday:['storeName'], generateMasterSheet:['password','targets','retail'] };
+  var RETRY_OK = { transferList:1, verifyOwner:1, leaveStaffList:1, leaveMine:1, ownerLeave:1, getInventory:1, getAllRetailStock:1, getStockHistory:1, getSalesReport:1, palladiumCounters:1, palladiumRecount:1, getOrders:1, getStoreStock:1, getStoreBundle:1, verifyRetailStore:1, getSalesToday:1, palladiumSell:1, markDone:1, submitOrder:1 };
+  var POST_ARGS = { transferList:[], ownerSaveStaff:['staff'], ownerDeleteStaff:['id'], verifyOwner:['password'], leaveStaffList:[], leaveSignIn:['staffId','pin'], leaveMine:['staffToken'], leaveRequest:['staffToken','type','dates','reason','half'], leaveCancel:['staffToken','requestId'], ownerLeave:[], ownerDecideLeave:['requestId','decision','note'], ownerAddLeave:['staffId','type','dates','reason','half'], ownerEditLeave:['requestId','staffId','type','dates','reason','half'], ownerRemoveLeave:['requestId'], getInventory:[], getAllRetailStock:[], getStockHistory:['store','productId'], getSalesReport:['days'], getOrders:['password'], submitOrder:['order'], sendInvoice:['orderId','password'], deleteOrder:['orderId','password'], editOrderItems:['orderId','newItems','password'], markDone:['orderId','password'], verifyRetailStore:['storeName','password','withData'], getStoreBundle:['storeName'], getStoreStock:['storeName'], palladiumSell:['items','saleId'], palladiumCounters:[], palladiumRecount:['lines','reason','note','countedBy','recountId'], getSalesToday:['storeName'], generateMasterSheet:['password','targets','retail'] };
   function makeRunner(){ var onOk=null,onErr=null; var runner={ withSuccessHandler:function(cb){onOk=cb;return runner;}, withFailureHandler:function(cb){onErr=cb;return runner;} }; function attach(name){ runner[name]=function(){ var args=arguments; function attempt(tries){ var ctrl=new AbortController(); var tid=setTimeout(function(){ctrl.abort();},WRITES[name]?45000:20000); var req; if(GET_ACTIONS[name]){ req=fetch(API_URL+'?action='+encodeURIComponent(name),{signal:ctrl.signal}); }else{ var payload={action:name}; (POST_ARGS[name]||[]).forEach(function(k,i){payload[k]=args[i];}); if(typeof SESSION_STORE!=='undefined'&&SESSION_STORE){ if(SESSION_STORE.token){ payload.token=SESSION_STORE.token; } else { payload.auth=SESSION_STORE.pass; payload.authStore=SESSION_STORE.name; } } req=fetch(API_URL,{method:'POST',body:JSON.stringify(payload),signal:ctrl.signal}); } req.then(function(r){clearTimeout(tid);if(!r.ok)throw new Error('HTTP '+r.status);return r.json();}).then(function(res){ if(res&&res._token&&typeof SESSION_STORE!=='undefined'&&SESSION_STORE){ keepToken(res._token); } if(res&&res.needLogin&&typeof SESSION_STORE!=='undefined'&&SESSION_STORE){ showToast('Your login has expired — please log in again'); appLogout(); return; } if(onOk)onOk(res);}).catch(function(err){ clearTimeout(tid); if(tries>0){ setTimeout(function(){attempt(tries-1);},1500); }else{ if(onErr)onErr(err); } }); } attempt((GET_ACTIONS[name]||RETRY_OK[name])?1:0); }; } Object.keys(GET_ACTIONS).forEach(attach); Object.keys(POST_ARGS).forEach(attach); return runner; }
   window.google=window.google||{}; window.google.script=window.google.script||{}; Object.defineProperty(window.google.script,'run',{get:makeRunner});
 })();
@@ -1499,6 +1527,7 @@ function showApp() {
     palRenderOrders(PAL_FILTER);
   } else {
     document.getElementById('order-store-name').textContent = shopLabel();
+    document.getElementById('sp-tab-send').textContent = 'Send to ' + LV_STORE_LABEL[sendOther()];
     document.getElementById('cust-shop').innerHTML = '<option value="' + shopLabel() + '">' + shopLabel() + '</option>';
     showPanel('mystore');
     loadStoreStock();
@@ -1522,7 +1551,7 @@ function appLogout() {
   STOCK_DATA       = null;
   PAL_RETAIL_TAB   = 'Burmelin';
   var rb = document.getElementById('restock-body'); if (rb) rb.innerHTML = '';   // it was this shop's list
-  LV = {}; ON_THE_WAY = {}; SOLD_SHOP = 'all'; SOLD_WHEN = 'today'; SOLD_VIEW = 'product';
+  LV = {}; ON_THE_WAY = {}; SOLD_SHOP = 'all'; SOLD_WHEN = 'today'; SOLD_VIEW = 'product'; SEND = null; SEND_RECENT = null;
   cart = []; nextId = 1; lastOrder = null;
   document.getElementById('screen-app').classList.remove('active');
   document.getElementById('screen-app').classList.remove('pal-mode');
@@ -1629,6 +1658,7 @@ function refreshStoreView() {
     renderSoldTab();
     var ns = document.getElementById('sold-search'); if (ns && q) { ns.value = q; filterSold(q); }
   }
+  if (CURRENT_PANEL === 'mystore' && CURRENT_TAB === 'send') sendRedraw();
   if (CURRENT_PANEL === 'order' && ORDER_MODE === 'restock') renderReorderTab();
 }
 
@@ -1702,11 +1732,12 @@ function loadAllRetail(onData, onFail, fresh) {
 // ── STORE TABS ────────────────────────────────────────────────────
 function switchStoreTab(tab) {
   CURRENT_TAB = tab;
-  ['mystock','sold'].forEach(function(t) {
+  ['mystock','sold','send'].forEach(function(t) {
     var el = document.getElementById('sp-tab-' + t);
     if (el) el.classList.toggle('active', t === tab);
   });
   if (tab === 'sold') renderSoldTab();
+  else if (tab === 'send') renderSendTab();
   else renderMyStock();
   updateBackBtn();
 }
@@ -2331,6 +2362,220 @@ function totalsHtml(list, q) {
     + '<div class="lv-totals">' + rows.map(function(l) {
       return '<div class="lv-total-row"><span>' + lvEsc(l.name) + (l.kind === 'old' ? ' <i>old stock</i>' : '') + '</span><b>' + l.qty + ' pcs</b></div>';
     }).join('') + '</div>';
+}
+
+// ── SEND TO THE OTHER SHOP (Burmelin <-> Nana, 4 Dec 2026) ─────────
+// My Store → Send to Nana (Burmelin logins) / Send to Burmelin (Nana login). Staff tap the sizes they
+// are putting in the bag; Send moves them in Loyverse: off this shop, onto the other one (POST
+// /api/shop-stock { transfer }, see api/_transfer.js). Every move has an id made here: sending the same
+// id again never moves it twice. The bag is kept on the phone until the move is done.
+var SEND = null;            // { key, id, lines: [{ pid, col, sz, name, qty }], step: 'pick'|'check'|'sending', unsure, msg, err }
+var SEND_RECENT = null;     // the last moves this shop sent or received (Apps Script transferList)
+var SEND_ROWS = [];         // what each tappable size / item on screen stands for
+function sendOther() { return myLvKey() === 'nana' ? 'burmelin' : 'nana'; }
+function sendNewId() { return 'mv-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 8); }
+function sendState() {
+  var key = myLvKey();
+  if (!SEND || SEND.key !== key) {
+    SEND = cacheGet('send_' + key) || { key: key, id: sendNewId(), lines: [], step: 'pick' };
+    if (SEND.step === 'sending') { SEND.step = 'check'; SEND.unsure = true; }   // the app closed mid-send
+  }
+  return SEND;
+}
+function sendSave() { if (SEND) cacheSet('send_' + SEND.key, SEND); }
+function sendLineKey(l) { return l.name ? 'N|' + l.name : l.pid + '|' + l.col + '|' + l.sz; }
+function sendQtyOf(k) { var x = sendState().lines.filter(function(l) { return sendLineKey(l) === k; })[0]; return x ? x.qty : 0; }
+function sendPcs() { return sendState().lines.reduce(function(s, l) { return s + l.qty; }, 0); }
+function sendLabel(l) { return l.name ? lvEsc(l.name) : '<b>' + lvEsc(l.pid) + '</b> · Colour <b>' + lvEsc(l.col) + '</b> · Size <b>' + lvEsc(l.sz) + '</b>'; }
+// Pieces Loyverse shows in this shop for one line
+function sendHave(l) {
+  var d = LV[myLvKey()];
+  if (!d) return 0;
+  if (l.name) { var t = (d.totals || []).filter(function(x) { return x.name === l.name; })[0]; return t ? t.qty : 0; }
+  var p = d.sized && d.sized[l.pid], c = p && p['Color ' + l.col];
+  return c ? (parseInt(c[l.sz]) || 0) : 0;
+}
+
+function renderSendTab() {
+  if (!SESSION_STORE || SESSION_STORE.isPalladium) return;
+  var to = LV_STORE_LABEL[sendOther()];
+  document.getElementById('sp-body').innerHTML = lvHeadHtml()
+    + '<p class="snd-intro">Tap each size you are putting in the bag for <b>' + to + '</b>. When you tap <b>Send</b>, the pieces leave '
+    + LV_STORE_LABEL[myLvKey()] + ' and go to ' + to + ' in Loyverse straight away.</p>'
+    + '<div id="snd-bag"></div>'
+    + '<input type="text" class="rs-search" id="snd-search" placeholder="Search ID, colour or size (e.g. T9027)…" autocomplete="off" autocapitalize="characters" oninput="sendFilter()">'
+    + '<div id="snd-list"></div><div id="snd-recent" class="snd-recent"></div>';
+  sendRedraw();
+  sendLoadRecent();
+}
+function sendRedraw() {
+  var bag = document.getElementById('snd-bag'), list = document.getElementById('snd-list');
+  if (!bag || !list) return;
+  bag.innerHTML = sendBagHtml();
+  var q = document.getElementById('snd-search');
+  rerenderKeepOpen(list, sendListHtml(q ? q.value : ''));
+  var r = document.getElementById('snd-recent'); if (r) r.innerHTML = sendRecentHtml();
+}
+function sendFilter() { var q = document.getElementById('snd-search'); document.getElementById('snd-list').innerHTML = sendListHtml(q ? q.value : ''); }
+
+function sendBagHtml() {
+  var st = sendState(), to = LV_STORE_LABEL[sendOther()], pcs = sendPcs();
+  if (!st.lines.length) return st.msg ? '<div class="snd-msg">' + st.msg + '</div>' : '';
+  var locked = st.step !== 'pick';
+  var h = '<div class="snd-bag"><h3>Bag for ' + to + '<span>' + pcs + ' pc' + (pcs !== 1 ? 's' : '') + '</span></h3>'
+    + st.lines.map(function(l, i) {
+      var have = sendHave(l);
+      return '<div class="snd-line"><span class="w">' + sendLabel(l) + (l.qty > have ? '<br><small style="color:var(--bad)">Loyverse shows ' + Math.max(0, have) + '</small>' : '') + '</span>'
+        + '<button onclick="sendStep(' + i + ',-1)"' + (locked ? ' disabled' : '') + ' aria-label="One less">−</button><b class="n">' + l.qty + '</b>'
+        + '<button onclick="sendStep(' + i + ',1)"' + (locked || l.qty >= have ? ' disabled' : '') + ' aria-label="One more">+</button></div>';
+    }).join('');
+  if (st.step === 'pick') {
+    h += '<button class="btn-submit" style="margin-top:10px" onclick="sendCheck()">Send ' + pcs + ' pc' + (pcs !== 1 ? 's' : '') + ' to ' + to + '</button>';
+  } else if (st.unsure) {
+    h += '<div class="snd-check">The connection dropped while sending, so the app does not know if it went through. Tap <b>Check and finish</b>: it will <b>not</b> move the pieces twice.</div>'
+      + '<button class="btn-submit" style="margin-top:10px" onclick="sendGo()">Check and finish</button>';
+  } else {
+    h += '<div class="snd-check">Check the bag: <b>' + pcs + ' pc' + (pcs !== 1 ? 's' : '') + '</b> go from ' + LV_STORE_LABEL[myLvKey()] + ' to <b>' + to + '</b>. '
+      + 'Loyverse changes as soon as you tap <b>Yes, send</b>, so send the bag today.</div>'
+      + '<div class="snd-row2"><button class="snd-back" onclick="sendBack()"' + (st.step === 'sending' ? ' disabled' : '') + '>Back</button>'
+      + '<button class="btn-submit" id="snd-go" onclick="sendGo()"' + (st.step === 'sending' ? ' disabled>Sending…' : '>Yes, send') + '</button></div>';
+  }
+  if (st.msg) h += '<div class="snd-msg' + (st.err ? ' err' : '') + '">' + st.msg + '</div>';
+  return h + '</div>';
+}
+
+// Sizes and items this shop has in Loyverse, to tap into the bag
+function sendListHtml(q) {
+  var d = LV[myLvKey()];
+  if (!d) return loaderHtml('stock', 'Reading stock from Loyverse…');
+  q = String(q || '').trim().toUpperCase().replace(/\s+/g, '');
+  var locked = sendState().step !== 'pick';
+  SEND_ROWS = [];
+  var inv = d.sized || {}, cards = [];
+  Object.keys(inv).sort(sortSizes).forEach(function(pid) {
+    var pidHit = !q || pid.toUpperCase().indexOf(q) !== -1, colours = '', pcs = 0;
+    Object.keys(inv[pid]).sort(colorNumSort).forEach(function(ck) {
+      var col = ck.replace(/^Color\s*/i, '');
+      var sizes = Object.keys(inv[pid][ck]).sort(sortSizes).filter(function(sz) {
+        return (parseInt(inv[pid][ck][sz]) || 0) > 0 && (pidHit || (pid + col + sz).toUpperCase().indexOf(q) !== -1);
+      });
+      if (!sizes.length) return;
+      var chips = sizes.map(function(sz) {
+        var have = parseInt(inv[pid][ck][sz]) || 0, line = { pid: pid, col: col, sz: sz };
+        var n = sendQtyOf(sendLineKey(line)), i = SEND_ROWS.push(line) - 1;
+        pcs += have;
+        return '<button class="sg-chip ok' + (n ? ' picked' : '') + '" onclick="sendAdd(' + i + ')"' + (locked || n >= have ? ' disabled' : '') + '>'
+          + '<span class="sz">' + lvEsc(sz) + '</span><span class="q">' + (have - n) + '</span>' + (n ? '<i>' + n + '</i>' : '') + '</button>';
+      }).join('');
+      colours += '<div class="sg-color"><div class="sg-color-head"><span class="sg-color-name">' + (/^\d+$/.test(col) ? 'Color ' + lvEsc(col) : lvEsc(col)) + '</span></div><div class="sg-sizes">' + chips + '</div></div>';
+    });
+    if (colours) cards.push('<summary><span class="sg-pid">' + lvEsc(pid) + '</span><span class="sg-meta"></span><span class="sg-total">' + pcs + ' pcs</span></summary>' + colours);
+  });
+  var tots = (d.totals || []).filter(function(l) {
+    return l.qty > 0 && (!q || (l.pid + l.name).toUpperCase().replace(/\s+/g, '').indexOf(q) !== -1);
+  });
+  var open = !!q || cards.length === 1;
+  var h = cards.map(function(c) { return '<details class="sg-card"' + (open ? ' open' : '') + '>' + c + '</details>'; }).join('');
+  if (tots.length) {
+    h += '<div class="sg-section">Total only (no sizes in Loyverse) <span>' + tots.length + '</span></div><div class="sg-card">'
+      + tots.map(function(l) {
+        var line = { name: l.name }, n = sendQtyOf(sendLineKey(line)), i = SEND_ROWS.push(line) - 1;
+        return '<div class="snd-tot"><span>' + lvEsc(l.name) + (l.kind === 'old' ? ' <i>old stock</i>' : '') + '<br><small>' + (l.qty - n) + ' left' + (n ? ' · ' + n + ' in the bag' : '') + '</small></span>'
+          + '<button onclick="sendAdd(' + i + ')"' + (locked || n >= l.qty ? ' disabled' : '') + '>＋ Add</button></div>';
+      }).join('') + '</div>';
+  }
+  return h || '<div class="sp-empty">' + (q ? 'Nothing in stock matching <strong>' + lvEsc(q) + '</strong>' : 'No stock found.') + '</div>';
+}
+
+function sendChanged() {
+  var st = sendState();
+  st.id = sendNewId();   // a different bag is a different move
+  st.msg = ''; st.err = false;
+  sendSave(); sendRedraw();
+}
+function sendAdd(i) {
+  var row = SEND_ROWS[i], st = sendState();
+  if (!row || st.step !== 'pick') return;
+  var k = sendLineKey(row), have = sendHave(row);
+  var line = st.lines.filter(function(l) { return sendLineKey(l) === k; })[0];
+  if (line) { if (line.qty < have) line.qty++; }
+  else if (have > 0) st.lines.push(Object.assign({ qty: 1 }, row));
+  sendChanged();
+}
+function sendStep(i, d) {
+  var st = sendState(), line = st.lines[i];
+  if (!line || st.step !== 'pick') return;
+  line.qty += d;
+  if (line.qty > sendHave(line)) line.qty = sendHave(line);
+  if (line.qty <= 0) st.lines.splice(i, 1);
+  sendChanged();
+}
+function sendCheck() { var st = sendState(); if (!st.lines.length) return; st.step = 'check'; st.msg = ''; st.err = false; sendSave(); sendRedraw(); window.scrollTo(0, 0); }
+function sendBack() { var st = sendState(); st.step = 'pick'; st.msg = ''; sendSave(); sendRedraw(); }
+
+function sendDone(text) {
+  var key = myLvKey();
+  SEND = { key: key, id: sendNewId(), lines: [], step: 'pick', msg: text };
+  sendSave();
+  LV.burmelin = null; LV.nana = null; CS_ROWS = null;
+  try { localStorage.removeItem('bm_cache_lv_burmelin'); localStorage.removeItem('bm_cache_lv_nana'); } catch (e) {}
+  loadStoreStock(true);
+  sendLoadRecent();
+}
+function sendGo() {
+  var st = sendState();
+  if (!st.lines.length || st.step === 'sending') return;
+  var to = LV_STORE_LABEL[sendOther()];
+  st.step = 'sending'; st.msg = ''; st.err = false; sendSave(); sendRedraw();
+  fetch('/api/shop-stock', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'x-staff-token': (SESSION_STORE && SESSION_STORE.token) || '' },
+    body: JSON.stringify({ transfer: { id: st.id, lines: st.lines.map(function(l) { return l.name ? { name: l.name, qty: l.qty } : { pid: l.pid, col: l.col, sz: l.sz, qty: l.qty }; }) } })
+  }).then(function(r) { return r.json().catch(function() { return {}; }).then(function(d) { return { ok: r.ok, code: r.status, d: d }; }); })
+    .then(function(x) {
+      var d = x.d || {};
+      if (x.code === 401 && d.needLogin) { showToast('Your login has expired — please log in again'); appLogout(); return; }
+      if (x.ok && d.success) {
+        showToast(d.warning ? '⚠ ' + d.warning : '✓ ' + d.pcs + ' pcs moved to ' + to + ' in Loyverse');
+        sendDone('✓ Done: ' + d.pcs + ' pcs moved to ' + to + ' in Loyverse. Pack the bag and send it.' + (d.warning ? ' ⚠ ' + lvEsc(d.warning) : ''));
+        return;
+      }
+      if (d.already) { showToast('✓ This bag was already moved'); sendDone('✓ This bag was already moved to ' + to + ' in Loyverse (' + lvEsc(String(d.status || '').replace(/^Moved\s*/, '')) + ').'); return; }
+      st.step = 'check'; st.unsure = !!d.busy; st.err = true;
+      st.msg = d.busy ? 'Still being moved. Wait a minute, then tap <b>Check and finish</b>. If it stays like this, check ' + LV_STORE_LABEL[myLvKey()] + ' and ' + to + ' in Loyverse.'
+                      : 'Not moved, nothing changed in Loyverse: ' + lvEsc(String(d.error || 'unknown problem').replace(/^Not moved:\s*/, '')) + '. Tap <b>Back</b> to fix the bag, or <b>Yes, send</b> to try again.';
+      sendSave(); sendRedraw();
+    })
+    .catch(function() {
+      // The request may have gone through: keep the same id, so trying again can't move it twice
+      st.step = 'check'; st.unsure = true; st.err = false; st.msg = '';
+      sendSave(); sendRedraw();
+      showToast('⚠ Connection problem — tap Check and finish');
+    });
+}
+
+function sendLoadRecent() {
+  google.script.run
+    .withSuccessHandler(function(r) {
+      if (!r || !r.success) return;
+      SEND_RECENT = r.transfers || [];
+      var el = document.getElementById('snd-recent'); if (el) el.innerHTML = sendRecentHtml();
+    })
+    .transferList();
+}
+function sendRecentHtml() {
+  if (!SEND_RECENT) return '';
+  var me = LV_STORE_LABEL[myLvKey()];
+  if (!SEND_RECENT.length) return '<div class="sg-section">Last moves <span>0</span></div><div class="hist-empty">No moves between the shops yet.</div>';
+  return '<div class="sg-section">Last moves <span>' + SEND_RECENT.length + '</span></div>'
+    + SEND_RECENT.map(function(t) {
+      var out = t.from === me, st = String(t.status || ''), when = String(t.sent || '').replace(/\/\d{4}/, '');
+      var state = /^Moved/.test(st) ? 'Done' : /^Moving/.test(st) ? 'Being moved…' : /^Failed/.test(st) ? 'Not moved' : lvEsc(st);
+      return '<details class="sg-card"><summary><span class="sg-pid">' + (out ? 'Sent to ' + lvEsc(t.to) : 'From ' + lvEsc(t.from)) + '</span>'
+        + '<span class="sg-meta">' + lvEsc(when) + ' · ' + state + '</span><span class="sg-total">' + t.pcs + ' pcs</span></summary>'
+        + (t.items || []).map(function(l) { return '<div class="snd-item"><span>' + sendLabel(l) + '</span><b>×' + l.qty + '</b></div>'; }).join('')
+        + '<div class="snd-item"><span>Sent from ' + lvEsc(t.by) + '</span><span>' + lvEsc(st) + '</span></div></details>';
+    }).join('');
 }
 
 // ── SOLD (LAST 7 DAYS) ───────────────────────────────────────────
@@ -2984,6 +3229,8 @@ var HELP = [{"g": "pos","shops": ["b","n"],"t": ["Exchange: same price (other si
   {"g": "app","shops": ["n"],"t": ["Order from Palladium (Restock)","Palladium မှ မှာယူခြင်း (Restock)"],"steps": [["Bottom bar **Order** → **Restock**.","အောက်ခြေ **Order** → **Restock**။"],["The list shows every size below **2 pieces** (orders on the way are counted).","**၂ ခု** အောက် ရောက်နေသော ဆိုဒ်တိုင်းကို ပြသည် (လမ်းပေါ်ရောက်နေသော order များကို ထည့်တွက်ပြီး)။"],["Tap **＋ Add** on a product → check **Order Summary** → **Submit Order**.","ပစ္စည်းပေါ်က **＋ Add** နှိပ် → **Order Summary** စစ် → **Submit Order**။"],["Need something not on the list? Use **Simple** or **Grid**, then **＋ Add to Order**.","စာရင်းထဲမပါသော ပစ္စည်းလိုရင် **Simple** သို့မဟုတ် **Grid** ကိုသုံးပြီး **＋ Add to Order**။"]]},
   {"g": "app","shops": ["b"],"t": ["When a delivery arrives","ပစ္စည်းရောက်လာသောအခါ"],"steps": [["Count the pieces against the order.","ပစ္စည်းများကို order နှင့် တိုက်စစ်ပါ။"],["Do not add them in Loyverse: the app adds them when Palladium taps **Send to Store**.","Loyverse တွင် ကိုယ်တိုင် မထည့်ရပါ။ Palladium က **Send to Store** နှိပ်သည့်အခါ app က ထည့်ပေးသည်။"],["Pieces missing or extra? Tell the owner and Palladium the same day.","ပစ္စည်း လိုနေ/ပိုနေရင် ထိုနေ့မှာပဲ ပိုင်ရှင်နှင့် Palladium ကို ပြောပါ။"]]},
   {"g": "app","shops": ["n"],"t": ["When a delivery arrives","ပစ္စည်းရောက်လာသောအခါ"],"steps": [["Count the pieces against the order.","ပစ္စည်းများကို order နှင့် တိုက်စစ်ပါ။"],["Do not add them in Loyverse: the app adds them when Palladium taps **Send to Store**.","Loyverse တွင် ကိုယ်တိုင် မထည့်ရပါ။ Palladium က **Send to Store** နှိပ်သည့်အခါ app က ထည့်ပေးသည်။"],["Pieces missing or extra? Tell the owner and Palladium the same day.","ပစ္စည်း လိုနေ/ပိုနေရင် ထိုနေ့မှာပဲ ပိုင်ရှင်နှင့် Palladium ကို ပြောပါ။"]]},
+  {"g": "app", "shops": ["b"], "t": ["Send stock to Nana", "Nana သို့ ပစ္စည်းပို့ခြင်း"], "steps": [["Bottom bar **My Store** → **Send to Nana**.", "အောက်ခြေ **My Store** → **Send to Nana**။"], ["Search the code, then tap each size you put in the bag. Tap again for one more.", "ကုဒ်ကို ရှာပြီး အိတ်ထဲထည့်သော ဆိုဒ်တိုင်းကို နှိပ်ပါ။ နောက်တစ်ခုအတွက် ထပ်နှိပ်ပါ။"], ["Check the **Bag for Nana**, then **Send** → **Yes, send**.", "**Bag for Nana** ကို စစ်ပြီး **Send** → **Yes, send** နှိပ်ပါ။"], ["Loyverse changes at once: do not change it by hand. Send the bag the same day.", "Loyverse က ချက်ချင်း ပြောင်းပါသည်။ ကိုယ်တိုင် မပြင်ရပါ။ အိတ်ကို အဲ့နေ့မှာပဲ ပို့ပါ။"], ["The other shop types nothing. Both shops see it under **Last moves**.", "တစ်ဖက်ဆိုင်က ဘာမှ ရိုက်စရာမလိုပါ။ ဆိုင်နှစ်ဆိုင်လုံး **Last moves** တွင် မြင်ရပါမည်။"]]},
+  {"g": "app", "shops": ["n"], "t": ["Send stock to Burmelin", "Burmelin သို့ ပစ္စည်းပို့ခြင်း"], "steps": [["Bottom bar **My Store** → **Send to Burmelin**.", "အောက်ခြေ **My Store** → **Send to Burmelin**။"], ["Search the code, then tap each size you put in the bag. Tap again for one more.", "ကုဒ်ကို ရှာပြီး အိတ်ထဲထည့်သော ဆိုဒ်တိုင်းကို နှိပ်ပါ။ နောက်တစ်ခုအတွက် ထပ်နှိပ်ပါ။"], ["Check the **Bag for Burmelin**, then **Send** → **Yes, send**.", "**Bag for Burmelin** ကို စစ်ပြီး **Send** → **Yes, send** နှိပ်ပါ။"], ["Loyverse changes at once: do not change it by hand. Send the bag the same day.", "Loyverse က ချက်ချင်း ပြောင်းပါသည်။ ကိုယ်တိုင် မပြင်ရပါ။ အိတ်ကို အဲ့နေ့မှာပဲ ပို့ပါ။"], ["The other shop types nothing. Both shops see it under **Last moves**.", "တစ်ဖက်ဆိုင်က ဘာမှ ရိုက်စရာမလိုပါ။ ဆိုင်နှစ်ဆိုင်လုံး **Last moves** တွင် မြင်ရပါမည်။"]]},
   {"g": "app","shops": ["p"],"t": ["Send a shop order","ဆိုင် order ပို့ခြင်း"],"steps": [["Bottom bar **Orders** → **Pending**. Open the order.","အောက်ခြေ **Orders** → **Pending**။ order ကို ဖွင့်ပါ။"],["Pack it. Change anything with **Edit** → **💾 Save**. **Invoice** prints the list.","ထုပ်ပိုးပါ။ ပြင်ရန် **Edit** → **💾 Save**။ **Invoice** က စာရင်းကို print ထုတ်သည်။"],["Burmelin or Nana order: tap **Send to Store**. Other orders: **Mark Done**.","Burmelin သို့မဟုတ် Nana order: **Send to Store** နှိပ်ပါ။ အခြား order: **Mark Done**။"]]},
   {"g": "app","shops": ["p"],"t": ["Check a shop order reached Loyverse","ဆိုင် order Loyverse ထဲ ရောက်မရောက် စစ်ခြင်း"],"steps": [["**✓ Added to Burmelin in Loyverse** (or **Nana**) under the order = done.","order အောက်တွင် **✓ Added to Burmelin in Loyverse** (သို့မဟုတ် **Nana**) = ပြီးပါပြီ။"],["**Adding to Loyverse…** = wait. If it stays, call the owner. Do not add by hand.","**Adding to Loyverse…** = စောင့်ပါ။ ကြာနေရင် ပိုင်ရှင်ကို ခေါ်ပါ။ ကိုယ်တိုင် မထည့်ပါနှင့်။"],["**Not added to Loyverse** = tap **Add to Loyverse** once.","**Not added to Loyverse** = **Add to Loyverse** ကို တစ်ကြိမ် နှိပ်ပါ။"]]},
   {"g": "app","shops": ["p"],"t": ["Record a sale","အရောင်း မှတ်ခြင်း"],"steps": [["Bottom bar **Cash** → **+ Sale**.","အောက်ခြေ **Cash** → **+ Sale**။"],["Pick item, colour, size; set quantity and price per piece → **Add to sale**. More items: **Add another item**.","ပစ္စည်း၊ အရောင်၊ ဆိုဒ် ရွေး၊ အရေအတွက်နှင့် တစ်ခုဈေး ထည့် → **Add to sale**။ နောက်တစ်ခု: **Add another item**။"],["Choose **Cash**, **Bank** or **Not paid yet** (then type who will pay) → **Save sale**.","**Cash**၊ **Bank** သို့မဟုတ် **Not paid yet** (ပေးမည့်သူ နာမည်ရေး) ရွေး → **Save sale**။"],["When an unpaid customer pays: **Mark paid** → **Paid cash** or **Paid to bank**.","မပေးရသေးသူ ပေးတဲ့အခါ: **Mark paid** → **Paid cash** သို့မဟုတ် **Paid to bank**။"],["Spent drawer money? **− Expense** → **Save expense**.","ဗီရိုထဲက ငွေ သုံးရင် **− Expense** → **Save expense**။"]]},

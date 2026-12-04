@@ -289,6 +289,10 @@ function handleApi(action, params, body) {
     // The Vercel server, adding a Burmelin delivery to Loyverse with the Palladium login's token
     case 'loyverseClaim':        out = loyverseClaim(body, body.orderId); break;
     case 'loyverseResult':       out = loyverseResult(body, body.orderId, body.result); break;
+    // Moving pieces between Burmelin and Nana: the Vercel server claims and reports (shop login token)
+    case 'transferClaim':        out = transferClaim(body, body.transferId, body.lines); break;
+    case 'transferResult':       out = transferResult(body, body.transferId, body.result); break;
+    case 'transferList':         out = transferList(body); break;
     case 'getAllRetailStock':     out = getAllRetailStock(); break;
     case 'getStoreStock':        out = getRetailStock(body && body.storeName); break;
     case 'getSalesToday':        out = getSalesToday(body && body.storeName); break;
@@ -749,6 +753,139 @@ function loyverseResult(b, orderId, result) {
     SpreadsheetApp.flush();
     return { success: true, loyverse: text };
   } finally { lock.releaseLock(); }
+}
+
+// ─── MOVING STOCK BETWEEN BURMELIN AND NANA ────────────────────
+// Since 4 Dec 2026 a shop can send pieces to the other shop from the app (My Store → Send).
+// Each move gets an id on the phone and one row in the "Shop Transfers" tab. The Vercel server
+// (POST /api/shop-stock { transfer }) claims it here, moves the pieces in Loyverse (off the sender,
+// onto the other shop), and reports back:
+//   Moving <time> -> Moved <time> · N pcs      (or Failed: <reason>, which the sender can try again)
+// A move can't be claimed again while it is being made or once it is made, so a double tap, a
+// retry or a lost connection never moves the same pieces twice.
+var TRANSFER_SHEET   = 'Shop Transfers';
+var TRANSFER_HEADERS = ['Transfer ID', 'Sent', 'From', 'To', 'Items', 'Pieces', 'Sent from', 'Status'];
+var TRANSFER_MAX_LINES = 50;
+var TRANSFER_STORE = { 'Bicasso 1': 'Burmelin', 'Bicasso 2': 'Burmelin', 'Bicasso Nana': 'Nana' };
+
+function transferShop(b) {
+  return b && TRANSFER_STORE[b.authStore] && isStorePass(b.authStore, b.auth) ? TRANSFER_STORE[b.authStore] : '';
+}
+function transferSheet(ss, create) {
+  var sh = ss.getSheetByName(TRANSFER_SHEET);
+  if (!sh && create) {
+    sh = ss.insertSheet(TRANSFER_SHEET);
+    sh.getRange(1, 1, 1, TRANSFER_HEADERS.length).setValues([TRANSFER_HEADERS]).setFontWeight('bold');
+    sh.setFrozenRows(1);
+  }
+  return sh;
+}
+// Clean lines from the phone: { pid, col, sz, qty } (sizes) or { name, qty } (total only), same size added up
+function transferLines(lines) {
+  var cut = function(v) { return String(v == null ? '' : v).trim().slice(0, 60); };
+  var byKey = {}, out = [];
+  (Array.isArray(lines) ? lines : []).forEach(function(l) {
+    if (!l) return;
+    var qty = parseInt(l.qty, 10) || 0;
+    if (qty <= 0 || qty > 999) return;
+    var pid = cut(l.pid), col = cut(l.col), sz = cut(l.sz), name = cut(l.name);
+    var line = pid && sz ? { pid: pid, col: col, sz: sz, qty: 0, label: pid + ' · Colour ' + col + ' · Size ' + sz }
+             : name ? { name: name, qty: 0, label: name } : null;
+    if (!line) return;
+    var k = line.label.toUpperCase();
+    if (!byKey[k]) { byKey[k] = line; out.push(line); }
+    byKey[k].qty += qty;
+  });
+  return out;
+}
+function findTransfer(sh, id) {
+  if (!sh || sh.getLastRow() < 2) return null;
+  var data = sh.getRange(2, 1, sh.getLastRow() - 1, TRANSFER_HEADERS.length).getValues();
+  for (var i = data.length - 1; i >= 0; i--) {
+    if (String(data[i][0]) === String(id)) {
+      var items = [];
+      try { items = JSON.parse(data[i][4] || '[]'); } catch (e) {}
+      return { row: i + 2, id: String(data[i][0]), sent: cellDateText(data[i][1]), from: String(data[i][2]), to: String(data[i][3]),
+               items: items, pcs: parseInt(data[i][5], 10) || 0, by: String(data[i][6]), status: String(data[i][7] || '') };
+    }
+  }
+  return null;
+}
+
+function transferClaim(b, transferId, lines) {
+  var from = transferShop(b);
+  if (!from) return { success: false, error: 'Only the Burmelin and Nana logins can move stock between the shops.' };
+  var id = String(transferId || '').trim();
+  if (!/^[A-Za-z0-9-]{6,40}$/.test(id)) return { success: false, error: 'The move has no id.' };
+  var lock = LockService.getScriptLock();
+  try { lock.waitLock(25000); } catch (e) { return { success: false, error: 'Server busy — please try again.' }; }
+  try {
+    var ss = SpreadsheetApp.getActiveSpreadsheet();
+    var sh = transferSheet(ss, true);
+    var t = findTransfer(sh, id);
+    var stamp = loyverseStamp();
+    if (t) {
+      if (t.from !== from) return { success: false, error: 'This move was sent by ' + t.from + '.' };
+      if (/^Moved/.test(t.status)) return { success: false, already: true, status: t.status, error: 'Already moved (' + t.status + ').' };
+      if (/^Moving/.test(t.status)) return { success: false, busy: true, status: t.status, error: 'Already being moved (' + t.status + '). If it stays like this, check ' + from + ' and ' + t.to + ' in Loyverse.' };
+      // A failed move is tried again with the pieces saved the first time
+      sh.getRange(t.row, 8).setValue('Moving ' + stamp);
+      SpreadsheetApp.flush();
+      return { success: true, transferId: id, from: from, to: t.to, lines: t.items };
+    }
+    var clean = transferLines(lines);
+    if (!clean.length) return { success: false, error: 'Nothing to send.' };
+    if (clean.length > TRANSFER_MAX_LINES) return { success: false, error: 'At most ' + TRANSFER_MAX_LINES + ' sizes in one move.' };
+    var to = from === 'Nana' ? 'Burmelin' : 'Nana';
+    var pcs = clean.reduce(function(s, l) { return s + l.qty; }, 0);
+    var row = sh.getLastRow() + 1;
+    sh.getRange(row, 1, 1, TRANSFER_HEADERS.length).setValues([[id, new Date(), from, to, JSON.stringify(clean), pcs, b.authStore, 'Moving ' + stamp]]);
+    sh.getRange(row, 2).setNumberFormat(DATE_FMT);
+    SpreadsheetApp.flush();
+    return { success: true, transferId: id, from: from, to: to, lines: clean };
+  } finally { lock.releaseLock(); }
+}
+
+// result: { ok: true, pcs: 12 } or { ok: false, error: '…' }
+function transferResult(b, transferId, result) {
+  var from = transferShop(b);
+  if (!from) return { success: false, error: 'Only the Burmelin and Nana logins can move stock between the shops.' };
+  result = result || {};
+  var lock = LockService.getScriptLock();
+  try { lock.waitLock(25000); } catch (e) { return { success: false, error: 'Server busy — please try again.' }; }
+  try {
+    var sh = transferSheet(SpreadsheetApp.getActiveSpreadsheet(), false);
+    var t = findTransfer(sh, transferId);
+    if (!t) return { success: false, error: 'Move not found: ' + transferId };
+    if (t.from !== from) return { success: false, error: 'This move was sent by ' + t.from + '.' };
+    if (!/^Moving/.test(t.status)) return { success: false, error: 'This move is not being made (' + (t.status || 'nothing') + ').' };
+    var text = result.ok ? 'Moved ' + loyverseStamp() + ' · ' + (parseInt(result.pcs, 10) || 0) + ' pcs'
+                         : 'Failed: ' + String(result.error || 'unknown error').slice(0, 300);
+    sh.getRange(t.row, 8).setValue(text);
+    SpreadsheetApp.flush();
+    return { success: true, status: text };
+  } finally { lock.releaseLock(); }
+}
+
+// The last 30 moves sent or received by this shop, newest first
+function transferList(b) {
+  var shop = transferShop(b);
+  if (!shop) return { success: false, error: 'Please log out and log in again.', needLogin: true };
+  var sh = transferSheet(SpreadsheetApp.getActiveSpreadsheet(), false);
+  var out = [];
+  if (sh && sh.getLastRow() >= 2) {
+    var n = sh.getLastRow() - 1, start = Math.max(0, n - 400);
+    var data = sh.getRange(2 + start, 1, n - start, TRANSFER_HEADERS.length).getValues();
+    for (var i = data.length - 1; i >= 0 && out.length < 30; i--) {
+      var r = data[i];
+      if (String(r[2]) !== shop && String(r[3]) !== shop) continue;
+      var items = [];
+      try { items = JSON.parse(r[4] || '[]'); } catch (e) {}
+      out.push({ id: String(r[0]), sent: cellDateText(r[1]), from: String(r[2]), to: String(r[3]), items: items,
+                 pcs: parseInt(r[5], 10) || 0, by: String(r[6]), status: String(r[7] || '') });
+    }
+  }
+  return { success: true, shop: shop, transfers: out };
 }
 
 // ─── INTERNAL: SAVE SENT ORDER ────────────────────────────────
