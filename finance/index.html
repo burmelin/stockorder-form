@@ -254,9 +254,9 @@
       <option value="custom">Custom range&hellip;</option>
     </select>
     <div id="customRange" class="custom-range" hidden>
-      <input type="date" id="fromDate" aria-label="From date">
+      <input type="date" min="2026-11-27" id="fromDate" aria-label="From date">
       <span>to</span>
-      <input type="date" id="toDate" aria-label="To date">
+      <input type="date" min="2026-11-27" id="toDate" aria-label="To date">
     </div>
   </div>
 
@@ -360,9 +360,9 @@
   <div id="stPanel">
     <div class="card stmt-controls">
       <div class="custom-range lv-range">
-        <input type="date" id="stFrom" aria-label="From date">
+        <input type="date" min="2026-11-27" id="stFrom" aria-label="From date">
         <span>to</span>
-        <input type="date" id="stTo" aria-label="To date">
+        <input type="date" min="2026-11-27" id="stTo" aria-label="To date">
       </div>
       <div class="stmt-quick chips">
         <button type="button" class="chip" data-range="today">Today</button>
@@ -382,9 +382,9 @@
   <section class="card" id="bankCard" hidden>
     <h2>Bicasso card sales <span class="hint">card / QR (and Nana QR from 13 Nov), for the dates you pick</span></h2>
     <div class="custom-range lv-range">
-      <input type="date" id="bankFrom" aria-label="From date">
+      <input type="date" min="2026-11-27" id="bankFrom" aria-label="From date">
       <span>to</span>
-      <input type="date" id="bankTo" aria-label="To date">
+      <input type="date" min="2026-11-27" id="bankTo" aria-label="To date">
     </div>
     <ul id="bankList" class="rows"></ul>
     <div class="row total-row">

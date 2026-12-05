@@ -376,7 +376,7 @@ async function loadBankCard() {
     $('bankList').innerHTML = `<li><div class="row"><span class="name sub overdue">Could not load: ${esc(err.message)}</span></div></li>`;
     return;
   }
-  const rows = tx.filter((t) => t.category === 'Retail Sale' && BANK_SHOPS.includes(t.shop) && t.bankIn && inRange(t.date, r));
+  const rows = tx.filter((t) => shown(t) && t.category === 'Retail Sale' && BANK_SHOPS.includes(t.shop) && t.bankIn && inRange(t.date, r));
   const byShop = Object.fromEntries(BANK_SHOPS.map((s) => [s, 0]));
   const byDay = new Map();
   for (const t of rows) {
@@ -524,6 +524,11 @@ $('bankFrom').addEventListener('change', loadBankCard);
 $('bankTo').addEventListener('change', loadBankCard);
 
 // ================= per-shop / per-customer detail =================
+// Owner's choice (5 Dec 2026): entries dated before 27 Nov 2026 are hidden in every list.
+// They stay in the sheet and still count in every balance (drawer, bank, money owed,
+// the statement's opening balance); only the lines themselves are not shown.
+const SHOW_FROM = '2026-11-27';
+const shown = (t) => t.date >= SHOW_FROM;
 let TX = null;
 let TX_LOADING = null;   // shared, so Home, the day sheet and Reports don't each fetch it
 async function loadTx(force) {
@@ -601,7 +606,7 @@ async function openDetail(kind, name) {
 function renderDetail() {
   const { kind, headline, allRows } = currentDetail;
   const r = periodRange($('detailPeriod').value);
-  const filtered = allRows.filter((t) => inRange(t.date, r));
+  const filtered = allRows.filter((t) => shown(t) && inRange(t.date, r));
   $('detailSub').textContent = `${r.label} · ${filtered.length} transaction${filtered.length === 1 ? '' : 's'}`;
 
   if (kind === 'shop') {
@@ -649,8 +654,12 @@ function renderDetail() {
 function buildStatement() {
   const { name, allRows, headline } = currentDetail;
   const r = periodRange($('detailPeriod').value);
-  const filtered = allRows.filter((t) => inRange(t.date, r)).sort(byDateAsc);
-  const body = filtered.map((t) => {
+  const filtered = allRows.filter((t) => shown(t) && inRange(t.date, r)).sort(byDateAsc);
+  // Balance carried in from the hidden lines before 27 Nov (or before the period picked)
+  const firstAt = filtered.length ? allRows.indexOf(filtered[0]) : -1;
+  const carried = firstAt > 0 ? allRows[firstAt - 1]._run : 0;
+  const broughtForward = carried && filtered.length ? `<tr><td>${fmtDate(filtered[0].date)}</td><td>Balance brought forward</td><td class="num"></td><td class="num"></td><td class="num">${fmt(carried)}</td></tr>` : '';
+  const body = broughtForward + filtered.map((t) => {
     const opening = /opening/i.test(t.notes);
     let charge = '', payment = '', desc = '';
     if (t.category === 'Credit Sale') { charge = fmt(t.creditAmount); desc = opening ? 'Opening balance' : 'Credit sale' + (t.notes ? ' — ' + esc(t.notes) : ''); }
@@ -1728,6 +1737,9 @@ async function openStatement() {
 }
 
 async function renderStatement() {
+  // Days before 27 Nov are hidden: an earlier start moves up to 27 Nov
+  if ($('stFrom').value && $('stFrom').value < SHOW_FROM) $('stFrom').value = SHOW_FROM;
+  if ($('stTo').value && $('stTo').value < SHOW_FROM) $('stTo').value = SHOW_FROM;
   const from = $('stFrom').value, to = $('stTo').value;
   document.querySelectorAll('.stmt-quick .chip').forEach((c) => c.classList.remove('on'));
   const state = $('stState');
