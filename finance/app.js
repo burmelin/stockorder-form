@@ -1627,19 +1627,19 @@ function payRow(p) {
     ? `advances: ${p.taken ? `took ${fmt(p.taken)} this month · ` : ''}owes ${fmt(p.owes)}` : '';
   const diff = p.shouldGet - p.took;
   let check = '', cls = '';
-  if (!p.took) { check = running ? '' : 'Ask them: no "Salary" pay-out in Loyverse for this month.'; cls = 'overdue'; }
-  else if (diff === 0) { check = 'Took the right amount ✓'; cls = 'paid-tag'; }
-  else if (diff < 0) { check = `Took ${fmt(-diff)} more than they should get.`; cls = 'overdue'; }
+  if (!p.took) { check = running ? '' : 'Ask them: no "Salary" pay-out in Loyverse for this month.'; cls = 'pay-flag'; }
+  else if (diff === 0) { check = 'Took the right amount ✓'; cls = 'pay-flag'; }
+  else if (diff < 0) { check = `Took ${fmt(-diff)} more than they should get.`; cls = 'pay-flag'; }
   else if (p.cut) {
     check = `Took ${fmt(diff)} less: ${fmt(p.cut)} counts as advance paid back, owes ${fmt(p.owes - p.cut)} now.${diff > p.cut ? ` ${fmt(diff - p.cut)} more is still theirs to take.` : ''}`;
-    cls = 'paid-tag';
+    cls = 'pay-flag';
   } else if (running) { check = `${fmt(diff)} not taken yet${p.owes && ADV.cutsFrom && ADV.month >= ADV.cutsFrom ? ' (if left, it counts as advance paid back)' : ''}.`; }
-  else { check = `Took ${fmt(diff)} less than they should get.`; cls = 'overdue'; }
+  else { check = `Took ${fmt(diff)} less than they should get.`; cls = 'pay-flag'; }
   return `<li><div class="pay-row">
     <div class="pay-top"><span class="name pay-text">${esc(p.name)}</span><span class="amount pay-amt">${fmt(p.shouldGet)}</span></div>
     <span class="sub">${parts}</span>
     <span class="sub">${took}</span>
-    ${adv ? `<span class="sub ${p.owes ? 'overdue' : ''}">${adv}</span>` : ''}
+    ${adv ? `<span class="sub ${p.owes ? 'pay-flag' : ''}">${adv}</span>` : ''}
     ${check ? `<span class="sub ${cls}">${check}</span>` : ''}
   </div></li>`;
 }
@@ -1650,8 +1650,8 @@ function renderPayday() {
   // Salary pay-outs whose note names nobody clearly: the owner picks the person once
   const un = ADV.unmatchedSalary || [];
   $('payWho').innerHTML = un.map((it) => `
-    <li><div class="row adv-who"><span class="name"><span class="overdue">Whose salary?</span>
-      <span class="sub overdue">${fmtDate(it.date)} · ${esc(it.shop)} · “${esc(String(it.notes).replace(/ · \d\d:\d\d$/, ''))}”</span>
+    <li><div class="row adv-who"><span class="name"><span class="pay-flag">Whose salary?</span>
+      <span class="sub">${fmtDate(it.date)} · ${esc(it.shop)} · “${esc(String(it.notes).replace(/ · \d\d:\d\d$/, ''))}”</span>
       <select class="adv-owner" data-key="${esc(it.key)}" aria-label="Whose salary is this?">
         <option value="">Pick the person…</option>${ADV.staff.map((p) => `<option value="${esc(p.name)}">${esc(p.name)}</option>`).join('')}
         <option value="-">Not staff (leave it out)</option>
