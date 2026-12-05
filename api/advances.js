@@ -1,16 +1,19 @@
-// GET  /api/advances?month=YYYY-MM — each staff member's salary, advances and pay for the month
+// GET  /api/advances?month=YYYY-MM — each staff member's salary, advances, salary taken and
+//                                     what they owe for the month (view only: staff pay themselves)
 // POST /api/advances { kind: 'salary', name, amount }        — set a person's monthly salary
-// POST /api/advances { kind: 'deduct', month, name, amount } — how much to take off that payday
-// POST /api/advances { kind: 'payroll', month, people: [{ name, salary, deduct, commission }] }
-//                                       — mark these people paid for the month (others kept)
+// POST /api/advances { kind: 'owner', key, name }            — whose pay-out a row is
+// POST /api/advances { kind: 'opening', name, amount, date } — an advance from before tracking
 // See api/_advances.js for how advances are found and counted. Staff come from the Stock
 // sheet's Staff tab: everyone, shops and Palladium.
 const { SHEET_ID, MOCK, getSheetsClient, checkPin, readMasterEntry } = require('./_google');
 const { localDate } = require('./_loyverse');
-const { ADVANCES_FROM, OWNERS_TAB, OPENING_TAB, ownersFromRows, openingsFromRows, SALARY_TAB, DEDUCTIONS_TAB, PAYROLL_TAB, PAYROLL_HEADERS, payrollFromRows, upsertPayroll, money, staffNamesFromRows, salariesFromRows, deductionsFromRows, advancesFor } = require('./_advances');
+const { ADVANCES_FROM, CUTS_FROM, OWNERS_TAB, OPENING_TAB, ownersFromRows, openingsFromRows, SALARY_TAB, DEDUCTIONS_TAB, money, staffNamesFromRows, salariesFromRows, deductionsFromRows, advancesFor } = require('./_advances');
+const { commissionByPerson } = require('./_commission');
+const { staffFromStockRows, leaveDaysFromRows, savedDaysFromRows } = require('./commission');
 
+const nextMonth = (m) => { const [y, n] = m.split('-').map(Number); const d = new Date(Date.UTC(y, n, 1)); return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}`; };
 const STOCK_SHEET_ID = process.env.STOCK_SHEET_ID || '1RsicbmRnmQYRZJE37sydQ2sxMxIzQXfk5ke4aB6ATBM';
-const HEADERS = { [SALARY_TAB]: ['Name', 'Monthly salary'], [DEDUCTIONS_TAB]: ['Month', 'Name', 'Amount'], [OWNERS_TAB]: ['Key', 'Name'], [OPENING_TAB]: ['Date', 'Name', 'Amount', 'Note'] };
+const HEADERS = { [SALARY_TAB]: ['Name', 'Monthly salary'], [OWNERS_TAB]: ['Key', 'Name'], [OPENING_TAB]: ['Date', 'Name', 'Amount', 'Note'] };
 
 // Reads a whole tab, making it (with its header row) the first time
 async function readTab(sheets, tab) {
@@ -23,35 +26,6 @@ async function readTab(sheets, tab) {
     const values = [HEADERS[tab]];
     await sheets.spreadsheets.values.update({ spreadsheetId: SHEET_ID, range: `'${tab}'!A1`, valueInputOption: 'RAW', requestBody: { values } });
     return values;
-  }
-}
-
-// Writes these people's payroll rows for the month; other people's rows stay as they are
-async function savePayroll(req, res) {
-  const b = req.body || {};
-  const month = String(b.month || '');
-  const people = Array.isArray(b.people) ? b.people.filter((p) => p && String(p.name || '').trim()).slice(0, 100) : [];
-  if (!/^\d{4}-\d{2}$/.test(month)) return res.status(400).json({ error: 'month must be YYYY-MM' });
-  if (!people.length) return res.status(400).json({ error: 'Nobody to save' });
-  const paidAt = localDate(Date.now());
-  if (MOCK) return res.json({ ok: true, mock: true, paidAt });
-  try {
-    const sheets = getSheetsClient();
-    let values;
-    try {
-      values = (await sheets.spreadsheets.values.get({ spreadsheetId: SHEET_ID, range: `'${PAYROLL_TAB}'!A1:G` })).data.values || [];
-    } catch (err) {
-      if (!/Unable to parse range/i.test(err.message || '')) throw err;
-      await sheets.spreadsheets.batchUpdate({ spreadsheetId: SHEET_ID, requestBody: { requests: [{ addSheet: { properties: { title: PAYROLL_TAB } } }] } });
-      values = [PAYROLL_HEADERS];
-    }
-    const next = upsertPayroll(values, month, people, paidAt);
-    await sheets.spreadsheets.values.clear({ spreadsheetId: SHEET_ID, range: `'${PAYROLL_TAB}'!A:G` });
-    await sheets.spreadsheets.values.update({ spreadsheetId: SHEET_ID, range: `'${PAYROLL_TAB}'!A1`, valueInputOption: 'RAW', requestBody: { values: next } });
-    res.json({ ok: true, paidAt });
-  } catch (err) {
-    console.error(err);
-    res.status(500).json({ error: 'Could not save the payroll: ' + err.message });
   }
 }
 
@@ -89,30 +63,22 @@ async function saveExtra(req, res) {
 
 async function save(req, res) {
   const b = req.body || {};
-  if (b.kind === 'payroll') return savePayroll(req, res);
   if (b.kind === 'owner' || b.kind === 'opening') return saveExtra(req, res);
   const name = String(b.name || '').trim().slice(0, 100);
   const amount = money(b.amount);
-  const month = String(b.month || '');
   if (!name) return res.status(400).json({ error: 'name is required' });
-  if (b.kind !== 'salary' && b.kind !== 'deduct') return res.status(400).json({ error: 'kind must be salary or deduct' });
-  if (b.kind === 'deduct' && !/^\d{4}-\d{2}$/.test(month)) return res.status(400).json({ error: 'month must be YYYY-MM' });
+  if (b.kind !== 'salary') return res.status(400).json({ error: 'kind must be salary, owner or opening' });
   if (amount > 10000000) return res.status(400).json({ error: 'That amount is too large' });
   if (MOCK) return res.json({ ok: true, mock: true });
   try {
     const sheets = getSheetsClient();
-    const tab = b.kind === 'salary' ? SALARY_TAB : DEDUCTIONS_TAB;
+    const tab = SALARY_TAB;
     const values = await readTab(sheets, tab);
-    const same = b.kind === 'salary'
-      ? (r) => String(r[0] || '').trim() === name
-      : (r) => String(r[0] || '').trim() === month && String(r[1] || '').trim() === name;
-    const i = values.findIndex((r, n) => n > 0 && same(r));
-    const col = b.kind === 'salary' ? 'B' : 'C';
+    const i = values.findIndex((r, n) => n > 0 && String(r[0] || '').trim() === name);
     if (i > 0) {
-      await sheets.spreadsheets.values.update({ spreadsheetId: SHEET_ID, range: `'${tab}'!${col}${i + 1}`, valueInputOption: 'RAW', requestBody: { values: [[amount]] } });
+      await sheets.spreadsheets.values.update({ spreadsheetId: SHEET_ID, range: `'${tab}'!B${i + 1}`, valueInputOption: 'RAW', requestBody: { values: [[amount]] } });
     } else {
-      const row = b.kind === 'salary' ? [name, amount] : [month, name, amount];
-      await sheets.spreadsheets.values.append({ spreadsheetId: SHEET_ID, range: `'${tab}'!A:${col}`, valueInputOption: 'RAW', insertDataOption: 'INSERT_ROWS', requestBody: { values: [row] } });
+      await sheets.spreadsheets.values.append({ spreadsheetId: SHEET_ID, range: `'${tab}'!A:B`, valueInputOption: 'RAW', insertDataOption: 'INSERT_ROWS', requestBody: { values: [[name, amount]] } });
     }
     res.json({ ok: true });
   } catch (err) {
@@ -131,22 +97,26 @@ module.exports = async function handler(req, res) {
     const rows = [
       { row: 40, date: `${month}-05`, shop: 'Bicasso 1', category: 'Salary', cashOut: 2000, bankOut: 0, notes: 'Kumar Giri Advance · 14:10' },
       { row: 41, date: `${month}-12`, shop: 'Nana', category: 'Salary', cashOut: 1000, bankOut: 0, notes: 'Kumar advance · 19:02' },
+      { row: 42, date: `${month}-28`, shop: 'Bicasso 2', category: 'Salary', cashOut: 16000, bankOut: 0, notes: 'Kumar Giri salary · 20:41' },
+      { row: 43, date: `${month}-28`, shop: 'Bicasso 1', category: 'Salary', cashOut: 18000, bankOut: 0, notes: 'Pyone Cho salary · 21:02' },
+      { row: 44, date: `${month}-29`, shop: 'Palladium', category: 'Salary', cashOut: 22000, bankOut: 0, notes: 'Sonu Salary' },
     ];
     const names = ['Pyone Cho', 'Sunil GTM', 'Kumar Giri', 'Sub Kumar', 'Bharati'];
-    return res.json({ ...advancesFor(rows, names, { 'Kumar Giri': 15000 }, [], month, '', { openings: [{ date: '2026-10-20', name: 'Kumar Giri', amount: 1000, note: 'earlier advance' }] }), payroll: [], staffNote: '', mock: true });
+    return res.json({ ...advancesFor(rows, names, { 'Kumar Giri': 15000, 'Pyone Cho': 16000 }, [], month, '', { openings: [{ date: '2026-10-20', name: 'Kumar Giri', amount: 1000, note: 'earlier advance' }], today: localDate(Date.now()) }), staffNote: '', mock: true });
   }
 
   try {
     const sheets = getSheetsClient();
     const soft = (p) => p.then((r) => r, (err) => ({ err }));
-    const [master, stock, salaries, deductions, payroll, owners, openings] = await Promise.all([
+    const [master, stock, salaries, deductions, owners, openings, leave, daysOff] = await Promise.all([
       readMasterEntry(sheets),
       soft(sheets.spreadsheets.values.get({ spreadsheetId: STOCK_SHEET_ID, range: "'Staff'!A1:J60" })),
       soft(sheets.spreadsheets.values.get({ spreadsheetId: SHEET_ID, range: `'${SALARY_TAB}'!A2:B` })),
       soft(sheets.spreadsheets.values.get({ spreadsheetId: SHEET_ID, range: `'${DEDUCTIONS_TAB}'!A2:C` })),
-      soft(sheets.spreadsheets.values.get({ spreadsheetId: SHEET_ID, range: `'${PAYROLL_TAB}'!A2:G` })),
       soft(sheets.spreadsheets.values.get({ spreadsheetId: SHEET_ID, range: `'${OWNERS_TAB}'!A2:B` })),
       soft(sheets.spreadsheets.values.get({ spreadsheetId: SHEET_ID, range: `'${OPENING_TAB}'!A2:D` })),
+      soft(sheets.spreadsheets.values.get({ spreadsheetId: STOCK_SHEET_ID, range: "'Leave'!A1:K" })),
+      soft(sheets.spreadsheets.values.get({ spreadsheetId: SHEET_ID, range: "'Commission Days Off'!A2:C" })),
     ]);
     let names = [], staffNote = '';
     if (stock.err) {
@@ -155,15 +125,27 @@ module.exports = async function handler(req, res) {
     } else {
       names = staffNamesFromRows(stock.data.values || []);
     }
+    // Each month's commission since advance paybacks started, to compare with what people took
+    const commissions = {};
+    let shopStaff = null;
+    try { shopStaff = stock.err ? null : staffFromStockRows(stock.data.values || []); } catch (e) { shopStaff = null; }
+    if (shopStaff) {
+      for (let m = CUTS_FROM; m <= month; m = nextMonth(m)) {
+        commissions[m] = commissionByPerson(master.rows, m, shopStaff, {
+          leave: leave.err ? {} : leaveDaysFromRows(leave.data.values || [], m),
+          saved: daysOff.err ? {} : savedDaysFromRows(daysOff.data.values || [], m),
+        });
+      }
+    }
     res.json({
       ...advancesFor(master.rows, names,
         salaries.err ? {} : salariesFromRows(salaries.data.values || []),
         deductions.err ? [] : deductionsFromRows(deductions.data.values || []), month, ADVANCES_FROM, {
           owners: owners.err ? {} : ownersFromRows(owners.data.values || []),
           openings: openings.err ? [] : openingsFromRows(openings.data.values || []),
+          commissions, today: localDate(Date.now()),
         }),
       advancesFrom: ADVANCES_FROM,
-      payroll: payroll.err ? [] : payrollFromRows(payroll.data.values || [], month),
       staffNote, mock: false,
     });
   } catch (err) {

@@ -33,23 +33,17 @@ test('advances: owed carries over, the deduction is what the owner typed', () =>
   const nov = advancesFor(rows, NAMES, salaries, deductions, '2026-11', '');
   const k = nov.staff.find((s) => s.name === 'Kumar Giri');
   // 3000 + 2000 + 1000 taken, 4000 taken off in October
-  assert.deepEqual([k.salary, k.taken, k.owes, k.deduct, k.pay, k.owesAfter], [15000, 1000, 2000, 1500, 13500, 500]);
+  assert.deepEqual([k.salary, k.taken, k.owes, k.took, k.cut, k.owesAfter], [15000, 1000, 2000, 0, 0, 2000]);   // the 4 Nov salary is October's pay
   // every advance behind the total is listed, this month's marked
   assert.deepEqual(k.items.map((i) => [i.row, i.thisMonth]), [[10, false], [11, false], [12, true]]);
   assert.equal(k.earlierCuts, 4000);
   assert.deepEqual(nov.unmatched.map((u) => u.row), [14]);
   const s = nov.staff.find((x) => x.name === 'Sunil GTM');
-  assert.deepEqual([s.salary, s.owes, s.pay], [12000, 0, 12000]);
+  assert.deepEqual([s.salary, s.owes, s.took], [12000, 0, 0]);
 
   const oct = advancesFor(rows, NAMES, salaries, deductions, '2026-10', '');
   const ko = oct.staff.find((x) => x.name === 'Kumar Giri');
-  assert.deepEqual([ko.taken, ko.owes, ko.deduct, ko.pay], [5000, 5000, 4000, 11000]);
-});
-
-test('advances: a deduction never takes more than is owed', () => {
-  const r = advancesFor([adv(1, '2026-11-02', 'Bharati advance', 800)], NAMES, { Bharati: 9000 }, [{ month: '2026-11', name: 'Bharati', amount: 5000 }], '2026-11');
-  const b = r.staff.find((x) => x.name === 'Bharati');
-  assert.deepEqual([b.deduct, b.pay, b.owesAfter], [800, 8200, 0]);
+  assert.deepEqual([ko.taken, ko.owes], [5000, 5000]);
 });
 
 test('advances: a Loyverse pay-out noted "Kumar Advance" is booked as Salary', () => {
@@ -65,17 +59,6 @@ test('advances: every staff member is listed, Palladium too', () => {
   const rows = [['ID', 'Name', 'Works at'], ['E1', 'Kumar  Giri', 'Bicasso 1'], ['E2', 'Aung', 'Palladium'], ['E3', '', 'Nana'], ['E4', 'Kumar Giri', 'Bicasso 2']];
   assert.deepEqual(staffNamesFromRows(rows), ['Kumar Giri', 'Aung']);
   assert.deepEqual(staffNamesFromRows([['ID']]), []);
-});
-
-test('payroll: people are marked paid one at a time, others kept', () => {
-  const { upsertPayroll, payrollFromRows, PAYROLL_HEADERS } = require('../api/_advances');
-  const old = [PAYROLL_HEADERS, ['2026-11', 'Kumar Giri', 15000, 0, 2000, 17000, '2026-11-30'], ['2026-11', 'Aung', 9000, 0, 0, 9000, '2026-11-29'], ['2026-10', 'Kumar Giri', 15000, 4000, 1800, 12800, '2026-10-31']];
-  const next = upsertPayroll(old, '2026-11', [{ name: 'Kumar Giri', salary: 15000, deduct: 1500, commission: 2100 }], '2026-12-01');
-  assert.deepEqual(next[0], PAYROLL_HEADERS);
-  assert.deepEqual(next.slice(1).map((r) => [r[0], r[1], r[5], r[6]]),
-    [['2026-10', 'Kumar Giri', 12800, '2026-10-31'], ['2026-11', 'Aung', 9000, '2026-11-29'], ['2026-11', 'Kumar Giri', 15600, '2026-12-01']]);
-  const nov = payrollFromRows(next.slice(1), '2026-11');
-  assert.deepEqual(nov.find((p) => p.name === 'Kumar Giri'), { name: 'Kumar Giri', salary: 15000, deduct: 1500, commission: 2100, pay: 15600, paidAt: '2026-12-01' });
 });
 
 test('advances: only advances from the start day count', () => {
@@ -106,4 +89,72 @@ test('advances: a name that could be two people waits for the owner to pick', ()
   const k = after.staff.find((p) => p.name === 'Kumar Giri');
   assert.equal(k.owes, 6000);
   assert.ok(k.items.some((i) => i.earlier && i.amount === 1000));
+});
+
+test('salary: pay-outs on the 1st to the 5th count for last month', () => {
+  const { salaryMonth, monthOver } = require('../api/_advances');
+  assert.equal(salaryMonth('2026-12-01'), '2026-11');
+  assert.equal(salaryMonth('2026-01-05'), '2025-12');
+  assert.equal(salaryMonth('2026-11-29'), '2026-11');
+  assert.equal(salaryMonth('2026-12-06'), '2026-12');
+  assert.equal(monthOver('2026-11', '2026-12-05'), false);
+  assert.equal(monthOver('2026-11', '2026-12-06'), true);
+  assert.equal(monthOver('2026-12', ''), false);
+});
+
+test('salary: "Name Salary" pay-outs are what they took; unclear ones wait for a pick', () => {
+  const { advanceKey, ownersFromRows } = require('../api/_advances');
+  const names = ['Kumar Giri', 'Sunil', 'Sunil GTM', 'Phyoe'];
+  const rows = [
+    adv(1, '2026-12-10', 'Kumar advance · 21:01', 5000),
+    adv(2, '2026-12-29', 'Kumar salary · 20:41', 12000),
+    adv(3, '2027-01-02', 'Kumar Giri Salary', 3000),           // still December pay
+    adv(4, '2027-01-08', 'Kumar salary', 9999),                // January pay: not counted
+    adv(5, '2026-12-30', 'Sunil salary · 21:16', 16000),       // two Sunils
+    adv(6, '2026-12-30', 'Sonu Salary', 22000, { shop: 'Palladium' }),
+    adv(7, '2026-12-30', 'Commission 2 person', 900, { category: 'Commission' }),
+  ];
+  const r = advancesFor(rows, names, { 'Kumar Giri': 17000 }, [], '2026-12', '2026-11-01', { today: '2026-12-20' });
+  const k = r.staff.find((p) => p.name === 'Kumar Giri');
+  assert.deepEqual([k.took, k.salaryItems.map((i) => i.row), k.owes, k.cut], [15000, [2, 3], 5000, 0]);
+  assert.equal(r.monthOver, false);
+  assert.deepEqual(r.unmatchedSalary.map((u) => u.row), [5, 6]);
+  const owners = ownersFromRows([[advanceKey(rows[4]), 'Sunil GTM'], [advanceKey(rows[5]), '-']]);
+  const r2 = advancesFor(rows, names, {}, [], '2026-12', '2026-11-01', { owners });
+  assert.equal(r2.unmatchedSalary.length, 0);
+  assert.equal(r2.staff.find((p) => p.name === 'Sunil GTM').took, 16000);
+});
+
+test('payback: taking less salary while owing an advance pays it back once the month is over', () => {
+  const rows = [
+    adv(1, '2026-11-10', 'Kumar advance', 5000),
+    adv(2, '2026-11-25', 'Kumar advance', 5000),
+    adv(3, '2026-11-29', 'Kumar salary', 17000),               // November: before paybacks start
+    adv(4, '2026-12-30', 'Kumar salary', 15000),               // should get 19000: 4000 back
+    adv(5, '2027-01-30', 'Kumar salary', 10000),               // should get 18000, owes 6000
+    adv(6, '2026-12-30', 'Phyoe salary', 15000),               // takes more than she should
+  ];
+  const salaries = { 'Kumar Giri': 17000, Phyoe: 12000 };
+  const commissions = { '2026-12': { 'Kumar Giri': 2000 }, '2027-01': { 'Kumar Giri': 1000 } };
+  const names = ['Kumar Giri', 'Phyoe'];
+  const nov = advancesFor(rows, names, salaries, [], '2026-11', '2026-11-01', { commissions, today: '2026-12-20' });
+  assert.deepEqual(['owes', 'took', 'cut'].map((f) => nov.staff[0][f]), [10000, 17000, 0]);
+  // December still running: nothing counted yet
+  const decRunning = advancesFor(rows, names, salaries, [], '2026-12', '2026-11-01', { commissions, today: '2027-01-03' });
+  assert.deepEqual(['owes', 'took', 'cut'].map((f) => decRunning.staff[0][f]), [10000, 15000, 0]);
+  const dec = advancesFor(rows, names, salaries, [], '2026-12', '2026-11-01', { commissions, today: '2027-01-06' });
+  assert.deepEqual(['owes', 'took', 'cut', 'owesAfter'].map((f) => dec.staff[0][f]), [10000, 15000, 4000, 6000]);
+  assert.deepEqual([dec.staff[1].took, dec.staff[1].cut], [15000, 0]);
+  // January: December's 4000 is already off; 8000 less but only 6000 owed
+  const jan = advancesFor(rows, names, salaries, [], '2027-01', '2026-11-01', { commissions, today: '2027-02-10' });
+  assert.deepEqual(['earlierCuts', 'owes', 'cut', 'owesAfter'].map((f) => jan.staff[0][f]), [4000, 6000, 6000, 0]);
+});
+
+test('commission per person matches the Staff cards (days off over 2 cost 1/30)', () => {
+  const { commissionByPerson } = require('../api/_commission');
+  const sale = (date, shop, cash) => ({ date, shop, category: 'Retail Sale', cashIn: cash, bankIn: 0, credit: 0 });
+  const rows = [sale('2026-12-03', 'Bicasso 1', 50000), sale('2026-12-04', 'Bicasso 2', 10000), sale('2026-12-04', 'Nana', 30000)];
+  const c = commissionByPerson(rows, '2026-12', { bicasso: ['A', 'B'], nana: ['C'] }, { leave: { A: 5 }, saved: { B: 1 } });
+  // 3% of 60000 / 2 = 900, bonus 350 + 50 = 400 → 1300 each; A has 3 extra days off
+  assert.deepEqual(c, { A: 1300 - Math.round(1300 / 30 * 3), B: 1300, C: 300 });
 });
