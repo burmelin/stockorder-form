@@ -22,10 +22,14 @@
 //   "Advance Opening"     Date | Name | Amount | Note: advances from before tracking
 //   "Advance Deductions"  Month | Name | Amount: old typed advance cuts (no longer typed; still
 //                         counted if any exist)
+//   "Salary Taken"        Date | Name | Amount | Note: pay a person took from a drawer but never
+//                         typed in Loyverse (e.g. commission). Counts as taken on Payday; no
+//                         cash moves in Finance.
 const SALARY_TAB = 'Staff Salary';
 const DEDUCTIONS_TAB = 'Advance Deductions';
 const OWNERS_TAB = 'Advance Names';
 const OPENING_TAB = 'Advance Opening';
+const TAKEN_TAB = 'Salary Taken';
 const NOT_STAFF = '-';
 const advanceKey = (r) => [r.date, r.shop, r.notes || ''].join('|');
 // Advances in Master Entry are counted from this day, when the owner started tracking them in
@@ -88,6 +92,10 @@ function openingsFromRows(values) {
     .filter((o) => o.name && o.amount);
 }
 
+function takenFromRows(values) {
+  return openingsFromRows(values).filter((t) => t.date);
+}
+
 function salariesFromRows(values) {
   const out = {};
   for (const r of values) {
@@ -114,6 +122,7 @@ function deductionsFromRows(values) {
 // advances, and unmatched salary pay-outs of this month).
 function advancesFor(rows, names, salaries, deductions, month, from = ADVANCES_FROM, extra = {}) {
   const owners = extra.owners || {}, openings = extra.openings || [], commissions = extra.commissions || {};
+  const takenNoCash = extra.taken || [];
   const today = extra.today || '', cutsFrom = extra.cutsFrom === undefined ? CUTS_FROM : extra.cutsFrom;
   const end = month + '-31';
   const people = new Map(names.map((n) => [n, { name: n, salary: salaries[n] || 0, taken: 0, adv: [], earlierCuts: 0, cuts: [], took: {}, items: [], salaryItems: [] }]));
@@ -147,6 +156,13 @@ function advancesFor(rows, names, salaries, deductions, month, from = ADVANCES_F
       if (sm === month) p.salaryItems.push(item);
     }
   }
+  // Pay taken but never typed in Loyverse: counts as taken, no cash
+  for (const t of takenNoCash) {
+    const p = people.get(t.name), sm = salaryMonth(t.date);
+    if (!p || sm > month || (from && sm < from.slice(0, 7))) continue;
+    p.took[sm] = (p.took[sm] || 0) + t.amount;
+    if (sm === month) p.salaryItems.push({ row: 0, date: t.date, shop: 'not typed', amount: t.amount, notes: t.note || 'taken, not typed in POS' });
+  }
   for (const o of openings) {
     const p = people.get(o.name);
     if (!p || !o.amount || (o.date && o.date > end)) continue;
@@ -179,4 +195,4 @@ function advancesFor(rows, names, salaries, deductions, month, from = ADVANCES_F
   return { month, monthOver: over, cutsFrom, staff, unmatched, unmatchedSalary };
 }
 
-module.exports = { ADVANCES_FROM, CUTS_FROM, PAYDAY_DAYS, NOT_STAFF, OWNERS_TAB, OPENING_TAB, advanceKey, ownersFromRows, openingsFromRows, SALARY_TAB, DEDUCTIONS_TAB, isAdvance, isSalary, salaryMonth, monthOver, payCut, nameInNote, staffNamesFromRows, money, salariesFromRows, deductionsFromRows, advancesFor };
+module.exports = { ADVANCES_FROM, CUTS_FROM, PAYDAY_DAYS, NOT_STAFF, OWNERS_TAB, OPENING_TAB, TAKEN_TAB, takenFromRows, advanceKey, ownersFromRows, openingsFromRows, SALARY_TAB, DEDUCTIONS_TAB, isAdvance, isSalary, salaryMonth, monthOver, payCut, nameInNote, staffNamesFromRows, money, salariesFromRows, deductionsFromRows, advancesFor };
