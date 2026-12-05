@@ -2,6 +2,7 @@
 // Writes columns A-D and F-L only; E (Type), M and N are formulas that stay untouched.
 const { SHEET_ID, MOCK, getSheetsClient, checkPin, num, readMasterEntry, sheetFullError, creditShopError, rowMismatch, verifyWritten, masterSheetId } = require('./_google');
 const { loyverseClash, payoutClash } = require('./_loyverse');
+const { dateLockError } = require('./_datelock');
 
 // Which money fields each category is allowed to use (mirrors the sheet's README rules)
 const RULES = {
@@ -56,6 +57,8 @@ module.exports = async function handler(req, res) {
   if (!RULES[category]) return res.status(400).json({ error: 'Unknown category: ' + category });
   if (!shop) return res.status(400).json({ error: 'Shop is required' });
   if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return res.status(400).json({ error: 'Date must be YYYY-MM-DD' });
+  const locked = dateLockError(date, 'New entries');
+  if (locked) return res.status(400).json({ error: locked });
 
   const allowed = RULES[category];
   const used = Object.entries(amounts).filter(([, v]) => v > 0).map(([k]) => k);
@@ -143,6 +146,8 @@ async function handleUpdate(req, res) {
   if (!RULES[category]) return res.status(400).json({ error: 'Unknown category: ' + category });
   if (!shop) return res.status(400).json({ error: 'Shop is required' });
   if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return res.status(400).json({ error: 'Date must be YYYY-MM-DD' });
+  const locked = dateLockError(date, 'Entries') || dateLockError((b.original || {}).date, 'Entries');
+  if (locked) return res.status(400).json({ error: locked });
 
   const allowed = RULES[category];
   const used = Object.entries(amounts).filter(([, v]) => v > 0).map(([k]) => k);
@@ -195,6 +200,8 @@ async function handleDelete(req, res) {
   const b = req.body || {};
   const row = parseInt(b.row, 10);
   if (!row || row < 2) return res.status(400).json({ error: 'Invalid row number' });
+  const locked = dateLockError((b.original || {}).date, 'Entries');
+  if (locked) return res.status(400).json({ error: locked });
   if (MOCK) return res.json({ ok: true, mock: true, row });
   try {
     const sheets = getSheetsClient();
