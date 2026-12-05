@@ -1436,9 +1436,9 @@ function onDaysOffStep(e) {
 
 // ================= Salary and advances =================
 // Each staff member's monthly salary (shops and Palladium), the advances they took (Salary rows with "advance" and
-// their name in the note) and what they owe. The Payday card below does the cut and the pay.
-// The server does the counting (api/_advances.js); salaries and amounts taken off are saved
-// in the finance sheet so every phone shows the same.
+// their name in the note) and what they owe. The Payday card above compares pay with what they took.
+// The server does the counting (api/_advances.js); salaries are saved in the finance sheet so
+// every phone shows the same.
 let ADV = null;
 async function loadAdvances(month) {
   $('advStaff').innerHTML = '<li><div class="row"><span class="name">Loading…</span></div></li>';
@@ -1469,7 +1469,7 @@ function renderAdvances() {
   } else {
     $('advStaff').innerHTML = a.staff.map((p, i) => {
       return `<li><div class="row adv-row">
-        <span class="name">${esc(p.name)}<span class="sub ${p.owes ? 'overdue' : ''}">${p.owes ? `owes ${fmt(p.owes)} in advances` : 'no advance owed'}</span></span>
+        <span class="name">${esc(p.name)}<span class="sub ${p.owesAfter ? 'overdue' : ''}">${p.owesAfter ? `owes ${fmt(p.owesAfter)} in advances` : 'no advance owed'}</span></span>
         <input type="number" inputmode="numeric" min="0" step="1" class="adv-salary" data-i="${i}" value="${p.salary || ''}" placeholder="0" aria-label="Monthly salary for ${esc(p.name)}">
       </div></li>`;
     }).join('');
@@ -1485,9 +1485,11 @@ function renderAdvances() {
   const html = owing.map((p) => p.items.map((it) => `
     <li><div class="row"><span class="name">${esc(p.name)}<span class="sub">${line(it)}${it.thisMonth || it.earlier ? '' : ' · earlier month'}</span></span>
       <span class="amount">${fmt(it.amount)}</span></div></li>`).join('')
-    + (p.earlierCuts ? `<li><div class="row"><span class="name">${esc(p.name)}<span class="sub">already taken off earlier paydays</span></span>
+    + (p.earlierCuts ? `<li><div class="row"><span class="name">${esc(p.name)}<span class="sub">paid back on earlier paydays (took less salary)</span></span>
       <span class="amount">−${fmt(p.earlierCuts)}</span></div></li>` : '')
-    + `<li><div class="row adv-owes-row"><span class="name">${esc(p.name)} owes</span><strong>${fmt(p.owes)}</strong></div></li>`).join('')
+    + (p.cut ? `<li><div class="row"><span class="name">${esc(p.name)}<span class="sub">paid back this payday (took less salary)</span></span>
+      <span class="amount">−${fmt(p.cut)}</span></div></li>` : '')
+    + `<li><div class="row adv-owes-row"><span class="name">${esc(p.name)} owes</span><strong>${fmt(p.owesAfter)}</strong></div></li>`).join('')
     + a.unmatched.map((it) => `
     <li><div class="row adv-who"><span class="name"><span class="overdue">Whose advance?</span>
       <span class="sub overdue">${line(it)}</span>
@@ -1504,17 +1506,17 @@ function renderAdvances() {
   if (!$('advDate').value) $('advDate').value = todayLocalISO();
 }
 
-// Saves a salary or an advance cut a moment after the last key press
+// Saves a monthly salary a moment after the last key press
 const advSaving = {};
 function saveAdvField(kind, p) {
-  const month = ADV.month, key = kind + '|' + p.name;
+  const key = kind + '|' + p.name;
   clearTimeout(advSaving[key]);
   advSaving[key] = setTimeout(async () => {
     try {
-      const resp = await api('/api/advances', { method: 'POST', body: JSON.stringify({ kind, month, name: p.name, amount: kind === 'salary' ? p.salary : p.deduct }) });
+      const resp = await api('/api/advances', { method: 'POST', body: JSON.stringify({ kind, name: p.name, amount: p.salary }) });
       if (!resp.ok) throw new Error((await resp.json()).error || 'Server error');
     } catch (err) {
-      $('advNote').textContent = `${kind === 'salary' ? 'Salary' : 'Advance cut'} for ${p.name} was not saved (${err.message}). Type it again to retry.`;
+      $('advNote').textContent = `Salary for ${p.name} was not saved (${err.message}). Type it again to retry.`;
       $('advNote').hidden = false;
     }
   }, 700);
@@ -1524,14 +1526,13 @@ function onSalaryInput(e) {
   if (!el || !ADV) return;
   const p = ADV.staff[+el.dataset.i];
   p.salary = Math.max(0, Math.round(parseFloat(el.value) || 0));
-  p.pay = Math.max(0, p.salary - p.deduct);
   saveAdvField('salary', p);
   advTotal();
 }
 $('advStaff').addEventListener('input', onSalaryInput);
 
-// A note that doesn't say clearly whose advance it is: the owner picks the person once
-$('advList').addEventListener('change', async (e) => {
+// A note that doesn't say clearly whose advance or salary it is: the owner picks the person once
+async function pickOwner(e) {
   const el = e.target.closest('.adv-owner');
   if (!el || !el.value || !ADV) return;
   el.disabled = true;
@@ -1543,7 +1544,8 @@ $('advList').addEventListener('change', async (e) => {
     $('advNote').textContent = `Not saved: ${err.message}`;
     $('advNote').hidden = false;
   }
-});
+}
+$('advList').addEventListener('change', pickOwner);
 
 // The owner paid an advance by hand (from Palladium's cash or the bank): a Salary row whose
 // note is "<name> Advance", so it's counted like the ones staff type in Loyverse.
@@ -1572,7 +1574,11 @@ $('advForm').addEventListener('submit', async (e) => {
   }
 });
 
-// ================= Payday: salary − advance + commission, and "Mark as paid" =================
+// ================= Payday: what each person should get and what they took =================
+// View only: staff pay themselves from the shop drawer ("<Name> Salary" pay-outs in Loyverse,
+// salary and commission together). For each person: salary + commission = should get, what
+// they took, and their advances. Once the month is over, taking less than they should get while
+// owing an advance counts as advance paid back (the server works out earlier months the same way).
 // Commission per person for the month, as the Terminal 21 and Nana cards show it
 function commissionByName() {
   const out = {};
@@ -1585,121 +1591,80 @@ function commissionByName() {
   add(COMM.nana.staff, COMM.nana.commissionEach);
   return out;
 }
-// Today's figures for everyone with a salary, commission or an advance owed
+// Advance paid back this payday: what they took less than they should get, up to what they owe
+const cutsApply = () => ADV && ADV.monthOver && ADV.cutsFrom && ADV.month >= ADV.cutsFrom;
+function payCut(p) {
+  if (!cutsApply() || !p.took) return 0;
+  return Math.max(0, Math.min(p.shouldGet - p.took, p.owes));
+}
+// Today's figures for everyone with a salary, commission, salary taken or an advance owed
 function paydayNow() {
   const comm = commissionByName();
   if (!comm) return null;
   const people = new Map();
-  for (const p of ADV.staff) people.set(p.name, { name: p.name, salary: p.salary, deduct: p.deduct, owes: p.owes, commission: 0 });
+  for (const p of ADV.staff) people.set(p.name, { ...p, commission: 0 });
   for (const [name, c] of Object.entries(comm)) {
-    const p = people.get(name) || { name, salary: 0, deduct: 0, owes: 0, commission: 0 };
+    const p = people.get(name) || { name, salary: 0, owes: 0, took: 0, taken: 0, salaryItems: [] };
     p.commission = Math.round(c);
     people.set(name, p);
   }
-  return [...people.values()].map((p) => ({ ...p, pay: Math.max(0, p.salary - p.deduct) + p.commission }))
-    .filter((p) => p.salary || p.owes || p.commission);
+  return [...people.values()].map((p) => {
+    const q = { ...p, shouldGet: (p.salary || 0) + p.commission };
+    q.cut = payCut(q);
+    return q;
+  }).filter((p) => p.salary || p.owes || p.commission || p.took);
 }
-const payParts = (p) => [p.salary ? `salary ${fmt(p.salary)}` : '', p.commission ? `+ commission & bonus ${fmt(p.commission)}` : '', p.deduct ? `− advance ${fmt(p.deduct)}` : '']
-  .filter(Boolean).join(' ').replace(/^[+−] /, '') || 'nothing';
-// The text part of one person's row and their button (the cut box is left alone while typing)
-function payRowBits(name) {
-  const now = paydayNow() || [];
-  const live = now.find((p) => p.name === name);
-  const saved = (ADV.payroll || []).find((p) => p.name === name);
-  const shown = saved || live;
-  const changed = saved && (!live || live.pay !== saved.pay);
-  const owes = live && live.owes ? `<span class="sub overdue">owes ${fmt(live.owes)} in advances${live.deduct ? `, ${fmt(live.owes - live.deduct)} left after this cut` : ''}</span>` : '';
-  const status = saved ? `<span class="sub paid-tag">Paid ${saved.paidAt ? fmtDate(saved.paidAt) : ''}: ${fmt(saved.pay)}</span>${changed ? `<span class="sub overdue">changed since: now ${fmt(live ? live.pay : 0)}</span>` : ''}` : '';
-  return {
-    text: `${esc(name)}<span class="sub">${payParts(live || saved)}</span>${owes}${status}`,
-    pay: fmt(live ? live.pay : shown.pay),
-    btn: !saved ? `<button type="button" class="pay-one" data-name="${esc(name)}">Pay</button>`
-      : changed && live ? `<button type="button" class="pay-one ghost" data-name="${esc(name)}">Update</button>`
-      : '<span class="pay-done">✓</span>',
-  };
+const shortDay = (iso) => { const [, m, d] = iso.split('-').map(Number); return `${d} ${['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'][m - 1]}`; };
+// One person: should get (and how), what they took, advances, and how the two compare
+function payRow(p) {
+  const running = !ADV.monthOver;
+  const parts = [p.salary ? `salary ${fmt(p.salary)}` : '', p.commission ? `commission & bonus ${fmt(p.commission)}` : ''].filter(Boolean).join(' + ')
+    + ' = should get' + (p.salary ? '' : ' (no salary typed below)');
+  const took = p.took
+    ? `took ${fmt(p.took)} as salary · ${p.salaryItems.map((it) => `${shortDay(it.date)} ${esc(it.shop)}${p.salaryItems.length > 1 ? ' ' + fmt(it.amount) : ''}`).join(', ')}`
+    : (running ? 'no salary taken yet' : 'no salary pay-out found');
+  const adv = p.owes || p.taken
+    ? `advances: ${p.taken ? `took ${fmt(p.taken)} this month · ` : ''}owes ${fmt(p.owes)}` : '';
+  const diff = p.shouldGet - p.took;
+  let check = '', cls = '';
+  if (!p.took) { check = running ? '' : 'Ask them: no "Salary" pay-out in Loyverse for this month.'; cls = 'overdue'; }
+  else if (diff === 0) { check = 'Took the right amount ✓'; cls = 'paid-tag'; }
+  else if (diff < 0) { check = `Took ${fmt(-diff)} more than they should get.`; cls = 'overdue'; }
+  else if (p.cut) {
+    check = `Took ${fmt(diff)} less: ${fmt(p.cut)} counts as advance paid back, owes ${fmt(p.owes - p.cut)} now.${diff > p.cut ? ` ${fmt(diff - p.cut)} more is still theirs to take.` : ''}`;
+    cls = 'paid-tag';
+  } else if (running) { check = `${fmt(diff)} not taken yet${p.owes && ADV.cutsFrom && ADV.month >= ADV.cutsFrom ? ' (if left, it counts as advance paid back)' : ''}.`; }
+  else { check = `Took ${fmt(diff)} less than they should get.`; cls = 'overdue'; }
+  return `<li><div class="pay-row">
+    <div class="pay-top"><span class="name pay-text">${esc(p.name)}</span><span class="amount pay-amt">${fmt(p.shouldGet)}</span></div>
+    <span class="sub">${parts}</span>
+    <span class="sub">${took}</span>
+    ${adv ? `<span class="sub ${p.owes ? 'overdue' : ''}">${adv}</span>` : ''}
+    ${check ? `<span class="sub ${cls}">${check}</span>` : ''}
+  </div></li>`;
 }
 function renderPayday() {
   const now = paydayNow();
-  if (!now) { $('payList').innerHTML = ''; $('payTotal').textContent = '—'; $('payStatus').textContent = 'Loading…'; return; }
-  const saved = ADV.payroll || [];
-  const names = now.map((p) => p.name).concat(saved.map((p) => p.name).filter((n) => !now.some((p) => p.name === n)));
-  $('payList').innerHTML = names.length ? names.map((name) => {
-    const live = now.find((p) => p.name === name);
-    const bits = payRowBits(name);
-    return `<li><div class="pay-row" data-name="${esc(name)}">
-      <span class="name pay-text">${bits.text}</span>
-      <div class="pay-ctl">
-        <label class="pay-cut-l"><span>Advance cut</span>
-          <input type="number" inputmode="numeric" min="0" step="1" class="pay-cut" value="${live && live.deduct ? live.deduct : ''}" placeholder="0" ${live && live.owes ? '' : 'disabled'} aria-label="Advance to cut from ${esc(name)}'s pay"></label>
-        <span class="amount pay-amt">${bits.pay}</span>
-        <span class="pay-btn">${bits.btn}</span>
-      </div></div></li>`;
-  }).join('') : '<li><div class="row"><span class="name sub">Type salaries below to see the pay.</span></div></li>';
-  payTotals();
+  if (!now) { $('payList').innerHTML = ''; $('payTotal').textContent = '—'; $('payTook').textContent = '—'; $('payStatus').textContent = 'Loading…'; return; }
+  $('payList').innerHTML = now.length ? now.map(payRow).join('') : '<li><div class="row"><span class="name sub">Type salaries below to see the pay.</span></div></li>';
+  // Salary pay-outs whose note names nobody clearly: the owner picks the person once
+  const un = ADV.unmatchedSalary || [];
+  $('payWho').innerHTML = un.map((it) => `
+    <li><div class="row adv-who"><span class="name"><span class="overdue">Whose salary?</span>
+      <span class="sub overdue">${fmtDate(it.date)} · ${esc(it.shop)} · “${esc(String(it.notes).replace(/ · \d\d:\d\d$/, ''))}”</span>
+      <select class="adv-owner" data-key="${esc(it.key)}" aria-label="Whose salary is this?">
+        <option value="">Pick the person…</option>${ADV.staff.map((p) => `<option value="${esc(p.name)}">${esc(p.name)}</option>`).join('')}
+        <option value="-">Not staff (leave it out)</option>
+      </select></span>
+      <span class="amount">${fmt(it.amount)}</span></div></li>`).join('');
+  $('payTotal').textContent = fmt(now.reduce((n, p) => n + p.shouldGet, 0));
+  $('payTook').textContent = fmt(now.reduce((n, p) => n + p.took, 0));
+  const tookAll = now.filter((p) => p.took).length;
+  $('payStatus').textContent = ADV.monthOver
+    ? `${monthLabel(ADV.month)} is over. ${tookAll} of ${now.length} took their salary.`
+    : `${ADV.month === thisMonth() ? 'This month is still running: commission can still go up. ' : ''}Salary pay-outs on the 1st to the 5th of next month count for this month.`;
 }
-function payTotals() {
-  const now = paydayNow() || [];
-  const savedBy = new Map((ADV.payroll || []).map((p) => [p.name, p]));
-  $('payTotal').textContent = fmt(now.reduce((n, p) => n + p.pay, 0));
-  const unpaid = now.filter((p) => !savedBy.has(p.name));
-  const st = $('payStatus');
-  st.classList.toggle('paid', savedBy.size > 0 && !unpaid.length);
-  st.textContent = !unpaid.length ? `Everyone is paid for ${monthLabel(ADV.month)}.`
-    : `${savedBy.size ? `${savedBy.size} paid, ${unpaid.length} still to pay. ` : ''}${ADV.month === thisMonth() ? 'This month is still running: commission can still go up.' : ''}`;
-  $('payMark').hidden = unpaid.length < 2;
-  $('payMark').textContent = savedBy.size ? `Pay the other ${unpaid.length}` : `Pay all ${unpaid.length}`;
-}
-// Typing the advance cut: work out the pay again in place, and save the cut
-$('payList').addEventListener('input', (e) => {
-  const el = e.target.closest('.pay-cut');
-  if (!el || !ADV) return;
-  const row = el.closest('.pay-row'), name = row.dataset.name;
-  const p = ADV.staff.find((x) => x.name === name);
-  if (!p) return;
-  p.deduct = Math.min(Math.max(0, Math.round(parseFloat(el.value) || 0)), p.owes);
-  p.pay = Math.max(0, p.salary - p.deduct);
-  p.owesAfter = p.owes - p.deduct;
-  saveAdvField('deduct', p);
-  const bits = payRowBits(name);
-  row.querySelector('.pay-text').innerHTML = bits.text;
-  row.querySelector('.pay-amt').textContent = bits.pay;
-  row.querySelector('.pay-btn').innerHTML = bits.btn;
-  payTotals();
-});
-$('payList').addEventListener('change', (e) => {
-  const el = e.target.closest('.pay-cut');
-  if (!el || !ADV) return;
-  const p = ADV.staff.find((x) => x.name === el.closest('.pay-row').dataset.name);
-  if (p && String(p.deduct || '') !== el.value) el.value = p.deduct || '';   // more than owed: shows the most it can be
-});
-// Saves these people's pay as paid today (the others keep what was saved for them)
-async function markPaid(people, btn) {
-  const month = ADV.month;
-  btn.disabled = true;
-  try {
-    const data = await saveJSON('/api/advances', 'POST', { kind: 'payroll', month, people });
-    if (ADV.month === month) {
-      const names = new Set(people.map((p) => p.name));
-      ADV.payroll = (ADV.payroll || []).filter((p) => !names.has(p.name)).concat(people.map((p) => ({ ...p, paidAt: data.paidAt || todayLocalISO() })));
-      renderPayday();
-    }
-    showToast(people.length === 1 ? `${people[0].name}: ${fmt(people[0].pay)} paid` : `${people.length} people paid`, 'success', 'payToast');
-  } catch (err) {
-    showToast(err.message, 'error', 'payToast');
-    btn.disabled = false;
-  }
-}
-$('payList').addEventListener('click', (e) => {
-  const b = e.target.closest('.pay-one');
-  if (!b || !ADV) return;
-  const p = (paydayNow() || []).find((x) => x.name === b.dataset.name);
-  if (p) markPaid([p], b);
-});
-$('payMark').addEventListener('click', () => {
-  const savedBy = new Set((ADV.payroll || []).map((p) => p.name));
-  const unpaid = (paydayNow() || []).filter((p) => !savedBy.has(p.name));
-  if (unpaid.length && confirm(`Save ${unpaid.length} people as paid today?`)) markPaid(unpaid, $('payMark'));
-});
+$('payWho').addEventListener('change', pickOwner);
 
 // ================= daily statement =================
 // Opening balance, each shop's drawer cash and bank, sales, every expense and pay-out, and

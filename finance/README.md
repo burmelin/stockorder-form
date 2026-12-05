@@ -134,14 +134,18 @@ At the bottom of the **Staff** tab, for the month picked:
   person's total. When a note could be more than one person (e.g. "Kumar" with Kumar Giri and
   Sub Kumar) or names nobody, it shows as **Whose advance?**: pick the person once (saved in
   tab **Advance Names**).
-- **Payday** (above the salaries): one row per person showing salary + commission & bonus
-  (from the Terminal 21 and Nana cards) − advance cut = pay. Type the **Advance cut** (any
-  amount up to what they owe; the rest waits for next month, saved in tab **Advance
-  Deductions**), the pay updates, then tap **Pay**. Their amounts are saved with the date in tab
-  **Payroll** (Month, Name, Salary, Advance taken off, Commission, Pay, Marked paid), so the
-  month keeps a record even if old sales are edited later. People can be paid on different
-  days; paying one never changes the others. If a paid person's numbers change later, the new
-  amount shows in red with **Update**. **Pay all** does everyone not yet paid at once.
+- **Payday** (above the salaries), view only: staff pay themselves from the shop drawer and
+  write the Loyverse pay-out note as `Name Salary` (salary and commission together) or
+  `Name Advance`. Each person shows salary + commission & bonus (from the Terminal 21 and Nana
+  cards) = **should get**, next to what they **took** (their `Salary` pay-outs for the month),
+  their advances and what they owe, and a check line (right amount / more / less). Salary
+  pay-outs on the 1st to the 5th count for the month before (payday runs over the month end).
+  A salary note that names nobody clearly shows as **Whose salary?** (or *Not staff*), saved in
+  tab **Advance Names**. **Advance paid back:** once a month is over (after the 5th of the next
+  month), if a person owed an advance and took less than they should get, the difference counts
+  as advance paid back, up to what they owe. This starts with December 2026 pay: November's
+  commission was still paid out separately. Old typed cuts in tab **Advance Deductions**, if
+  any, still count.
 
 ## Daily statement
 

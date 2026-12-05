@@ -308,13 +308,13 @@
   </div>
 
   <section class="card pay-card">
-    <h2>Payday <span class="label">salary + commission − advance</span></h2>
+    <h2>Payday <span class="label">should get vs took</span></h2>
     <p id="payStatus" class="rule-hint pay-status"></p>
     <ul id="payList" class="rows"></ul>
-    <div class="row total-row"><span>Total to pay</span><strong id="payTotal" class="total-big">&mdash;</strong></div>
-    <button type="button" id="payMark" class="save-btn pay-mark" hidden>Pay all</button>
-    <div id="payToast" class="toast" hidden></div>
-    <p class="rule-hint comm-note">Type how much of the advance to cut (any amount up to what they owe; the rest waits for next month), check the pay, then tap Pay. Their salary, commission and bonus, advance cut and pay are saved with the date in the finance sheet's "Payroll" tab, so the month keeps a record even if old sales are edited later. You can pay people on different days. If someone's numbers change after they were paid, the new amount shows in red with an Update button.</p>
+    <ul id="payWho" class="rows"></ul>
+    <div class="row total-row"><span>Should get, everyone</span><strong id="payTotal" class="total-big">&mdash;</strong></div>
+    <div class="row total-row pay-took-row"><span>Took as salary</span><strong id="payTook">&mdash;</strong></div>
+    <p class="rule-hint comm-note">Nothing to tap here: staff pay themselves from the shop drawer. In Loyverse they write the pay-out note as <em>Name Salary</em> (salary and commission together) or <em>Name Advance</em>. Should get = monthly salary + commission and bonus from the cards above. If someone owes an advance and takes less salary than they should get, the difference counts as advance paid back once the month is over (from December 2026 pay on). Salary taken on the 1st to the 5th counts for the month before.</p>
   </section>
 
   <section class="card adv-card">
@@ -344,7 +344,7 @@
       </form>
       <div id="advToast" class="toast" hidden></div>
     </details>
-    <p class="rule-hint comm-note">An advance from a shop drawer comes in by itself: staff type the person's name and "Advance" as the Loyverse pay-out note, e.g. <em>Kumar Giri Advance</em> (a name two people share, like "Kumar", shows as Whose advance? for you to pick). It counts as salary on the day it's paid. Advances are counted from 1 November 2026; for an older one still owed, use Add an advance → Before November. Salaries and advance cuts are saved in the finance sheet (tabs "Staff Salary" and "Advance Deductions").</p>
+    <p class="rule-hint comm-note">An advance from a shop drawer comes in by itself: staff type the person's name and "Advance" as the Loyverse pay-out note, e.g. <em>Kumar Giri Advance</em> (a name two people share, like "Kumar", shows as Whose advance? for you to pick). It counts as salary on the day it's paid. Advances are counted from 1 November 2026; for an older one still owed, use Add an advance → Before November. Salaries are saved in the finance sheet (tab "Staff Salary").</p>
   </section>
 
 </main>

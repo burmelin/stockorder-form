@@ -1,30 +1,56 @@
-// Salary advances: money a person takes from their salary before payday.
+// Staff pay: salary, advances, and what each person took.
 //
-// An advance is a Master Entry row with category Salary and the word "advance" in the note
-// together with the person's name, e.g. "Kumar Advance". It comes from a shop drawer (staff type
-// it as the Loyverse pay-out note, the daily import books it as Salary) or is added by the owner
-// in Finance → Staff. It counts as salary spending on the day it is paid: it is salary paid
-// early. On payday the owner types how much of what the person owes to take off; the pay is
-// then salary − that amount, so over time salary spending adds up to the full salaries.
+// Staff pay themselves from the shop drawer and type a Loyverse pay-out note:
+//   "<Name> Advance" = an advance (money they owe back)
+//   "<Name> Salary"  = their month's pay (salary + commission together)
+// The daily import books both as category Salary (api/_loyverse.js). The owner can also add an
+// advance in Finance → Staff. Nobody taps "Pay" in the app: Payday only shows, per person, what
+// they should get (salary + commission) next to what they took, and what they still owe.
+//
+// Paying an advance back: a person who owes an advance takes less salary than they should get.
+// Once a month is over (after its payday days), the shortfall is counted as advance paid back,
+// up to what they owe. That starts with December 2026 pay (CUTS_FROM): November's commission was
+// still paid out separately, so its salary pay-outs are lower without being an advance cut.
+//
+// Salary pay-outs on the 1st to the 5th of a month are last month's pay (payday is at the end of
+// the month and sometimes runs a day or two over), later ones count for their own month.
 //
 // Saved in the finance sheet:
 //   "Staff Salary"        Name | Monthly salary
-//   "Advance Deductions"  Month (YYYY-MM) | Name | Amount
-//   "Payroll"             Month | Name | Salary | Advance taken off | Commission | Pay | Marked paid
-//                         (one row per person, written when the owner marks them paid)
+//   "Advance Names"       Key (date|shop|note) | Name: whose pay-out it is, picked by the owner
+//                         when the note doesn't say clearly ("-" = not staff, leave it out)
+//   "Advance Opening"     Date | Name | Amount | Note: advances from before tracking
+//   "Advance Deductions"  Month | Name | Amount: old typed advance cuts (no longer typed; still
+//                         counted if any exist)
 const SALARY_TAB = 'Staff Salary';
 const DEDUCTIONS_TAB = 'Advance Deductions';
-const PAYROLL_TAB = 'Payroll';
-const OWNERS_TAB = 'Advance Names';      // Key (date|shop|note) | Name: whose advance, picked by the owner
-const OPENING_TAB = 'Advance Opening';   // Date | Name | Amount | Note: advances from before tracking
+const OWNERS_TAB = 'Advance Names';
+const OPENING_TAB = 'Advance Opening';
+const NOT_STAFF = '-';
 const advanceKey = (r) => [r.date, r.shop, r.notes || ''].join('|');
 // Advances in Master Entry are counted from this day, when the owner started tracking them in
-// the app. Older advances still owed are added by hand as "earlier" advances (tab "Advance
-// Opening", no cash moves). Empty = count everything.
+// the app. Older advances still owed are added by hand ("Advance Opening"). Empty = everything.
 const ADVANCES_FROM = '2026-11-01';
-const PAYROLL_HEADERS = ['Month', 'Name', 'Salary', 'Advance taken off', 'Commission', 'Pay', 'Marked paid'];
+const CUTS_FROM = '2026-12';
+const PAYDAY_DAYS = 5;
 
 const isAdvance = (r) => r.category === 'Salary' && /advance/i.test(r.notes || '');
+const isSalary = (r) => r.category === 'Salary' && !/advance/i.test(r.notes || '') && /salar/i.test(r.notes || '');
+// Which month's pay a salary pay-out is: the 1st to the 5th still belong to last month
+function salaryMonth(date) {
+  const [y, m, d] = date.split('-').map(Number);
+  if (d > PAYDAY_DAYS) return date.slice(0, 7);
+  const p = new Date(Date.UTC(y, m - 2, 1));
+  return `${p.getUTCFullYear()}-${String(p.getUTCMonth() + 1).padStart(2, '0')}`;
+}
+const nextMonth = (month) => { const [y, m] = month.split('-').map(Number); const n = new Date(Date.UTC(y, m, 1)); return `${n.getUTCFullYear()}-${String(n.getUTCMonth() + 1).padStart(2, '0')}`; };
+// A month is over once its payday days have passed
+const monthOver = (month, today) => !!today && today > `${nextMonth(month)}-${String(PAYDAY_DAYS).padStart(2, '0')}`;
+// Advance paid back on payday: what they took less than they should get, up to what they owe
+function payCut(shouldGet, took, owes) {
+  if (!took) return 0;
+  return Math.max(0, Math.min(shouldGet - took, owes));
+}
 const words = (s) => String(s || '').toLowerCase().replace(/ · \d\d:\d\d$/, '').split(/[^a-z0-9\u1000-\u109f]+/).filter(Boolean);
 const money = (v) => Math.max(0, Math.round(parseFloat(String(v ?? '').replace(/,/g, '')) || 0));
 
@@ -50,24 +76,6 @@ function staffNamesFromRows(values) {
   const nameCol = (values[0] || []).map((h) => String(h).trim().toLowerCase()).indexOf('name');
   if (nameCol < 0) return [];
   return [...new Set(values.slice(1).map((r) => String(r[nameCol] || '').trim().replace(/\s+/g, ' ')).filter(Boolean))];
-}
-
-// The saved Payroll rows for one month
-function payrollFromRows(values, month) {
-  return values.filter((r) => String(r[0] || '').trim() === month && String(r[1] || '').trim())
-    .map((r) => ({ name: String(r[1]).trim(), salary: money(r[2]), deduct: money(r[3]), commission: money(r[4]), pay: money(r[5]), paidAt: String(r[6] || '') }));
-}
-// All Payroll rows with the rows of these people for this month written (or rewritten); every
-// other row is kept, so people can be marked paid one at a time on different days.
-function upsertPayroll(values, month, people, paidAt) {
-  const names = new Set(people.map((p) => String(p.name).trim()));
-  const keep = values.filter((r, i) => i > 0 && String(r[0] || '').trim()
-    && !(String(r[0]).trim() === month && names.has(String(r[1] || '').trim())));
-  const rows = people.map((p) => {
-    const salary = money(p.salary), deduct = money(p.deduct), commission = money(p.commission);
-    return [month, String(p.name).trim().slice(0, 100), salary, deduct, commission, Math.max(0, salary - deduct) + commission, paidAt];
-  });
-  return [PAYROLL_HEADERS, ...[...keep, ...rows].sort((a, b) => String(a[0]).localeCompare(String(b[0])))];
 }
 
 function ownersFromRows(values) {
@@ -97,48 +105,78 @@ function deductionsFromRows(values) {
   return out;
 }
 
-// For one month: each person's salary, advances taken that month, what they owe on payday
-// (all advances to the end of the month, less what earlier paydays took off), the amount
-// taken off this payday, and the pay. Advances whose note names nobody are listed apart.
-// Every advance that makes up what a person owes is in their items (earlier months too), and
-// earlierCuts is what earlier paydays already took off, so the screen can show where the
-// total comes from. Advances before ADVANCES_FROM are not counted: tracking started then.
+// For one month, each person's: salary; advances (all that make up what they owe, earlier
+// months too); what they owe before this month's payday (owes); salary pay-outs for the month
+// (took, salaryItems); and, once the month is over, the advance paid back (cut) and what's left
+// (owesAfter). Earlier months' paybacks are worked out the same way and add up in earlierCuts.
+// extra.commissions = { 'YYYY-MM': { name: commission } } for the months since CUTS_FROM;
+// extra.today = 'YYYY-MM-DD'. Pay-outs whose note names nobody are listed apart (unmatched
+// advances, and unmatched salary pay-outs of this month).
 function advancesFor(rows, names, salaries, deductions, month, from = ADVANCES_FROM, extra = {}) {
-  const owners = extra.owners || {}, openings = extra.openings || [];
+  const owners = extra.owners || {}, openings = extra.openings || [], commissions = extra.commissions || {};
+  const today = extra.today || '', cutsFrom = extra.cutsFrom === undefined ? CUTS_FROM : extra.cutsFrom;
   const end = month + '-31';
-  const people = new Map(names.map((n) => [n, { name: n, salary: salaries[n] || 0, taken: 0, owesBefore: 0, earlierCuts: 0, deduct: 0, items: [] }]));
-  const unmatched = [];
-  for (const r of rows) {
-    if (!isAdvance(r) || r.date > end || (from && r.date < from)) continue;
-    const amount = (r.cashOut || 0) + (r.bankOut || 0);
+  const people = new Map(names.map((n) => [n, { name: n, salary: salaries[n] || 0, taken: 0, adv: [], earlierCuts: 0, cuts: [], took: {}, items: [], salaryItems: [] }]));
+  const unmatched = [], unmatchedSalary = [];
+  const whose = (r) => {
     const picked = owners[advanceKey(r)];
-    const name = picked && names.includes(picked) ? picked : nameInNote(r.notes, names);
-    const p = people.get(name);
-    if (!p) { unmatched.push({ row: r.row, date: r.date, shop: r.shop, amount, notes: r.notes, key: advanceKey(r) }); continue; }
-    p.owesBefore += amount;
-    const thisMonth = r.date.slice(0, 7) === month;
-    if (thisMonth) p.taken += amount;
-    p.items.push({ row: r.row, date: r.date, shop: r.shop, amount, notes: r.notes, thisMonth });
+    if (picked === NOT_STAFF) return NOT_STAFF;
+    return picked && names.includes(picked) ? picked : nameInNote(r.notes, names);
+  };
+  for (const r of rows) {
+    const amount = (r.cashOut || 0) + (r.bankOut || 0);
+    if (isAdvance(r)) {
+      if (r.date > end || (from && r.date < from)) continue;
+      const name = whose(r);
+      if (name === NOT_STAFF) continue;
+      const p = people.get(name);
+      if (!p) { unmatched.push({ row: r.row, date: r.date, shop: r.shop, amount, notes: r.notes, key: advanceKey(r) }); continue; }
+      const thisMonth = r.date.slice(0, 7) === month;
+      if (thisMonth) p.taken += amount;
+      p.adv.push({ date: r.date, amount });
+      p.items.push({ row: r.row, date: r.date, shop: r.shop, amount, notes: r.notes, thisMonth });
+    } else if (isSalary(r)) {
+      const sm = salaryMonth(r.date);
+      if (sm > month || (from && sm < from.slice(0, 7))) continue;
+      const name = whose(r);
+      if (name === NOT_STAFF) continue;
+      const p = people.get(name);
+      const item = { row: r.row, date: r.date, shop: r.shop, amount, notes: r.notes, key: advanceKey(r) };
+      if (!p) { if (sm === month) unmatchedSalary.push(item); continue; }
+      p.took[sm] = (p.took[sm] || 0) + amount;
+      if (sm === month) p.salaryItems.push(item);
+    }
   }
   for (const o of openings) {
     const p = people.get(o.name);
     if (!p || !o.amount || (o.date && o.date > end)) continue;
-    p.owesBefore += o.amount;
+    p.adv.push({ date: o.date || '', amount: o.amount });
     p.items.push({ row: 0, date: o.date, shop: 'Before tracking', amount: o.amount, notes: o.note || 'earlier advance', thisMonth: false, earlier: true });
   }
   for (const d of deductions) {
     const p = people.get(d.name);
-    if (!p) continue;
-    if (d.month < month && (!from || d.month >= from.slice(0, 7))) { p.owesBefore -= d.amount; p.earlierCuts += d.amount; }
-    else if (d.month === month) p.deduct = d.amount;
+    if (p && d.month < month && (!from || d.month >= from.slice(0, 7))) p.cuts.push({ month: d.month, amount: d.amount });
   }
+  const owedAt = (p, m) => p.adv.filter((a) => a.date <= m + '-31').reduce((n, a) => n + a.amount, 0)
+    - p.cuts.filter((c) => c.month < m).reduce((n, c) => n + c.amount, 0);
+  const over = monthOver(month, today);
   const staff = [...people.values()].map((p) => {
-    const owes = Math.max(0, p.owesBefore);
-    const deduct = Math.min(p.deduct, owes);
-    return { name: p.name, salary: p.salary, taken: p.taken, owes, earlierCuts: p.earlierCuts, deduct, pay: Math.max(0, p.salary - deduct), owesAfter: owes - deduct,
-      items: p.items.sort((a, b) => (a.date < b.date ? -1 : 1)) };
+    // Earlier months' paybacks, oldest first, each one limited by what was owed then
+    if (cutsFrom) {
+      for (let m = cutsFrom; m < month; m = nextMonth(m)) {
+        const c = payCut(p.salary + Math.round((commissions[m] || {})[p.name] || 0), p.took[m] || 0, Math.max(0, owedAt(p, m)));
+        if (c) p.cuts.push({ month: m, amount: c });
+      }
+    }
+    p.earlierCuts = p.cuts.filter((c) => c.month < month).reduce((n, c) => n + c.amount, 0);
+    const owes = Math.max(0, owedAt(p, month));
+    const took = p.took[month] || 0;
+    const commission = Math.round((commissions[month] || {})[p.name] || 0);
+    const cut = over && cutsFrom && month >= cutsFrom ? payCut(p.salary + commission, took, owes) : 0;
+    return { name: p.name, salary: p.salary, taken: p.taken, owes, earlierCuts: p.earlierCuts, took, cut, owesAfter: owes - cut,
+      items: p.items.sort((a, b) => (a.date < b.date ? -1 : 1)), salaryItems: p.salaryItems.sort((a, b) => (a.date < b.date ? -1 : 1)) };
   });
-  return { month, staff, unmatched };
+  return { month, monthOver: over, cutsFrom, staff, unmatched, unmatchedSalary };
 }
 
-module.exports = { ADVANCES_FROM, OWNERS_TAB, OPENING_TAB, advanceKey, ownersFromRows, openingsFromRows, SALARY_TAB, DEDUCTIONS_TAB, PAYROLL_TAB, PAYROLL_HEADERS, payrollFromRows, upsertPayroll, isAdvance, nameInNote, staffNamesFromRows, money, salariesFromRows, deductionsFromRows, advancesFor };
+module.exports = { ADVANCES_FROM, CUTS_FROM, PAYDAY_DAYS, NOT_STAFF, OWNERS_TAB, OPENING_TAB, advanceKey, ownersFromRows, openingsFromRows, SALARY_TAB, DEDUCTIONS_TAB, isAdvance, isSalary, salaryMonth, monthOver, payCut, nameInNote, staffNamesFromRows, money, salariesFromRows, deductionsFromRows, advancesFor };

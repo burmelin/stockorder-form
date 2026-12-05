@@ -71,4 +71,21 @@ function nanaCommissionFor(rows, month, staffCount) {
   };
 }
 
-module.exports = { SHOPS, RATE, BONUS_BANDS, dailyBonus, commissionFor, NANA_SHOP, NANA_RATE, nanaCommissionFor };
+// Each person's commission for a month, as Finance → Staff shows it: Terminal 21 staff get the
+// 3% share plus the daily bonus, Nana staff the 1% share; days off beyond 2 take 1/30 each.
+// staff = { bicasso: [names], nana: [names] }; daysOff = { leave: {name: n}, saved: {name: n} }.
+const ALLOWED_OFF = 2;
+function commissionByPerson(rows, month, staff, daysOff = {}) {
+  const t21 = commissionFor(rows, month, staff.bicasso.length), nana = nanaCommissionFor(rows, month, staff.nana.length);
+  const off = (name) => { const d = daysOff.saved || {}; return name in d ? d[name] : ((daysOff.leave || {})[name] || 0); };
+  const out = {};
+  const add = (names, each) => names.forEach((name) => {
+    const extra = Math.max(0, off(name) - ALLOWED_OFF);
+    out[name] = (out[name] || 0) + each - Math.round((each / 30) * extra);
+  });
+  add(staff.bicasso, t21.commissionEach + t21.bonusEach);
+  add(staff.nana, nana.commissionEach);
+  return out;
+}
+
+module.exports = { ALLOWED_OFF, commissionByPerson, SHOPS, RATE, BONUS_BANDS, dailyBonus, commissionFor, NANA_SHOP, NANA_RATE, nanaCommissionFor };
