@@ -7,7 +7,7 @@
 // sheet's Staff tab: everyone, shops and Palladium.
 const { SHEET_ID, MOCK, getSheetsClient, checkPin, readMasterEntry } = require('./_google');
 const { localDate } = require('./_loyverse');
-const { ADVANCES_FROM, CUTS_FROM, OWNERS_TAB, OPENING_TAB, ownersFromRows, openingsFromRows, SALARY_TAB, DEDUCTIONS_TAB, money, staffNamesFromRows, salariesFromRows, deductionsFromRows, advancesFor } = require('./_advances');
+const { ADVANCES_FROM, CUTS_FROM, OWNERS_TAB, OPENING_TAB, TAKEN_TAB, takenFromRows, ownersFromRows, openingsFromRows, SALARY_TAB, DEDUCTIONS_TAB, money, staffNamesFromRows, salariesFromRows, deductionsFromRows, advancesFor } = require('./_advances');
 const { commissionByPerson } = require('./_commission');
 const { staffFromStockRows, leaveDaysFromRows, savedDaysFromRows } = require('./commission');
 
@@ -108,7 +108,7 @@ module.exports = async function handler(req, res) {
   try {
     const sheets = getSheetsClient();
     const soft = (p) => p.then((r) => r, (err) => ({ err }));
-    const [master, stock, salaries, deductions, owners, openings, leave, daysOff] = await Promise.all([
+    const [master, stock, salaries, deductions, owners, openings, leave, daysOff, taken] = await Promise.all([
       readMasterEntry(sheets),
       soft(sheets.spreadsheets.values.get({ spreadsheetId: STOCK_SHEET_ID, range: "'Staff'!A1:J60" })),
       soft(sheets.spreadsheets.values.get({ spreadsheetId: SHEET_ID, range: `'${SALARY_TAB}'!A2:B` })),
@@ -117,6 +117,7 @@ module.exports = async function handler(req, res) {
       soft(sheets.spreadsheets.values.get({ spreadsheetId: SHEET_ID, range: `'${OPENING_TAB}'!A2:D` })),
       soft(sheets.spreadsheets.values.get({ spreadsheetId: STOCK_SHEET_ID, range: "'Leave'!A1:K" })),
       soft(sheets.spreadsheets.values.get({ spreadsheetId: SHEET_ID, range: "'Commission Days Off'!A2:C" })),
+      soft(sheets.spreadsheets.values.get({ spreadsheetId: SHEET_ID, range: `'${TAKEN_TAB}'!A2:D` })),
     ]);
     let names = [], staffNote = '';
     if (stock.err) {
@@ -143,6 +144,7 @@ module.exports = async function handler(req, res) {
         deductions.err ? [] : deductionsFromRows(deductions.data.values || []), month, ADVANCES_FROM, {
           owners: owners.err ? {} : ownersFromRows(owners.data.values || []),
           openings: openings.err ? [] : openingsFromRows(openings.data.values || []),
+          taken: taken.err ? [] : takenFromRows(taken.data.values || []),
           commissions, today: localDate(Date.now()),
         }),
       advancesFrom: ADVANCES_FROM,

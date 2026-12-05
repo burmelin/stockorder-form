@@ -158,3 +158,15 @@ test('commission per person matches the Staff cards (days off over 2 cost 1/30)'
   // 3% of 60000 / 2 = 900, bonus 350 + 50 = 400 → 1300 each; A has 3 extra days off
   assert.deepEqual(c, { A: 1300 - Math.round(1300 / 30 * 3), B: 1300, C: 300 });
 });
+
+test('advances: pay taken but not typed in POS counts as taken, no cash row', () => {
+  const { takenFromRows } = require('../api/_advances');
+  const rows = [adv(20, '2026-11-30', 'Sunil salary · 21:16', 16000)];
+  const taken = takenFromRows([['2026-11-30', 'Sunil GTM', '12,197', 'Nov commission'], ['', 'Sunil GTM', 5], ['2026-12-02', 'Nobody', 9]]);
+  const nov = advancesFor(rows, NAMES, { 'Sunil GTM': 16000 }, [], '2026-11', '2026-11-01', { taken });
+  const s = nov.staff.find((x) => x.name === 'Sunil GTM');
+  assert.equal(s.took, 28197);
+  assert.deepEqual(s.salaryItems.map((i) => [i.shop, i.amount]), [['Bicasso 1', 16000], ['not typed', 12197]]);
+  const dec = advancesFor(rows, NAMES, {}, [], '2026-12', '2026-11-01', { taken });
+  assert.equal(dec.staff.find((x) => x.name === 'Sunil GTM').took, 0);
+});
