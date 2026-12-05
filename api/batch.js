@@ -4,6 +4,7 @@
 // as sheet formulas (left as null so the update never overwrites them).
 const { SHEET_ID, MOCK, getSheetsClient, checkPin, num, readMasterEntry, sheetFullError, creditShopError, verifyWritten } = require('./_google');
 const { loyverseClash, payoutClash } = require('./_loyverse');
+const { dateLockError } = require('./_datelock');
 
 // Which money fields each category is allowed to use (mirrors api/transaction.js)
 const RULES = {
@@ -54,6 +55,8 @@ function buildRow(entry, idx) {
   if (!RULES[category]) return { error: `${where}: unknown category "${category}"` };
   if (!shop) return { error: `${where}: shop is required` };
   if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return { error: `${where}: date must be YYYY-MM-DD` };
+  const locked = dateLockError(date, 'New entries');
+  if (locked) return { error: locked };
 
   const allowed = RULES[category];
   const used = Object.entries(amounts).filter(([, v]) => v > 0).map(([k]) => k);

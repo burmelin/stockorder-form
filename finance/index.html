@@ -118,6 +118,7 @@
   </div>
   <div id="editBanner" class="edit-banner" hidden>
     Editing transaction <button id="cancelEdit" class="cancel-edit-btn">Cancel</button>
+    <p id="editLocked" class="rule-hint" hidden></p>
   </div>
   <form id="txForm" class="card form" autocomplete="off">
     <label>
@@ -142,6 +143,7 @@
     <label>
       <span>Date</span>
       <input type="date" id="fDate" required>
+      <small class="rule-hint lock-hint"></small>
     </label>
 
     <label>
@@ -174,6 +176,7 @@
       <input type="date" id="dDate" required aria-label="Date">
       <button type="button" id="dNext" aria-label="Day after">&#8250;</button>
     </div>
+    <p class="rule-hint lock-hint"></p>
     <p id="dSavedHint" class="chip-hint" hidden><i class="dot"></i> already has entries for this day</p>
   </div>
 
@@ -447,6 +450,6 @@
 
 <script src="/finance/statement.js?v=8"></script>
 <script src="/finance/timecards.js?v=1"></script>
-<script src="/finance/app.js?v=12"></script>
+<script src="/finance/app.js?v=13"></script>
 </body>
 </html>

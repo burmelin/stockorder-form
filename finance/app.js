@@ -123,6 +123,7 @@ function dropEdit() {
   editingTx = null;
   $('deleteBtn').hidden = true;
   $('saveBtn').textContent = 'Save Transaction';
+  $('saveBtn').disabled = false; $('deleteBtn').disabled = false; $('editLocked').hidden = true;
   $('editBanner').hidden = true;
   $('fCategory').value = '';
   $('amountFields').innerHTML = '';
@@ -764,6 +765,27 @@ function todayLocalISO() {
 }
 $('fDate').value = todayLocalISO();
 
+// ---- 5-day lock (the server checks the same rule in api/_datelock.js) ----
+// Entries may be dated at most LOCK_DAYS days back, counted in Thai time: on 5 Dec, 30 Nov is the oldest.
+const LOCK_DAYS = 5;
+function oldestAllowedISO() {
+  const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Bangkok' }).format(new Date());
+  const t = new Date(today + 'T00:00:00Z');   // not shiftISO: that is defined further down the file
+  t.setUTCDate(t.getUTCDate() - LOCK_DAYS);
+  return t.toISOString().slice(0, 10);
+}
+const isLocked = (iso) => !!iso && iso < oldestAllowedISO();
+const lockMsg = () => `Locked: only the last ${LOCK_DAYS} days can be entered or changed (oldest ${fmtDate(oldestAllowedISO())}).`;
+function applyDateLock() {
+  const min = oldestAllowedISO();
+  $('fDate').min = min; $('dDate').min = min;
+  $('advDate').min = $('advFrom').value === 'earlier' ? '' : min;
+  document.querySelectorAll('.lock-hint').forEach((el) => { el.textContent = `Only the last ${LOCK_DAYS} days (from ${fmtDate(min)}).`; });
+}
+applyDateLock();
+document.addEventListener('visibilitychange', () => { if (!document.hidden) applyDateLock(); });
+$('advFrom').addEventListener('change', applyDateLock);
+
 $('fCategory').addEventListener('change', () => {
   const rule = RULES[$('fCategory').value];
   if (!rule) return;
@@ -794,6 +816,7 @@ $('txForm').addEventListener('submit', async (e) => {
   const category = $('fCategory').value;
   const rule = RULES[category];
   if (!rule) return showToast('Pick a category first', 'error');
+  if (isLocked($('fDate').value) || (editingTx && isLocked(editingTx.date))) return showToast(lockMsg(), 'error');
 
   // "Credit Opening Balance" is an app-only shortcut. It's written to the sheet as a
   // Credit Sale (what the Credit Aging tab counts), tagged in Notes so it stays distinguishable.
@@ -901,6 +924,12 @@ function startEdit(tx) {
 
   $('saveBtn').textContent = 'Update Transaction';
   $('editBanner').hidden = false;
+  // An entry older than the lock can be looked at but not changed or deleted
+  const locked = isLocked(tx.date);
+  $('saveBtn').disabled = locked;
+  $('deleteBtn').disabled = locked;
+  $('editLocked').hidden = !locked;
+  if (locked) $('editLocked').textContent = lockMsg();
 }
 
 function cancelEdit() {
@@ -908,6 +937,7 @@ function cancelEdit() {
   editingTx = null;
   $('deleteBtn').hidden = true;
   $('saveBtn').textContent = 'Save Transaction';
+  $('saveBtn').disabled = false; $('deleteBtn').disabled = false; $('editLocked').hidden = true;
   $('editBanner').hidden = true;
   $('fCategory').value = '';
   $('amountFields').innerHTML = '';
@@ -929,6 +959,7 @@ $('cancelEdit').addEventListener('click', cancelEdit);
 $('deleteBtn').addEventListener('click', async () => {
   if (editingRow === null || !editingTx) return;
   const t = editingTx;
+  if (isLocked(t.date)) return showToast(lockMsg(), 'error');
   const amount = t.cashIn + t.bankIn + t.cashOut + t.bankOut + t.creditAmount;
   if (!confirm(`Delete this entry?\n\n${t.category} · ${t.shop} · ${fmtDate(t.date)} · ${fmt(amount)}\n\nIt is removed from the sheet.`)) return;
   const btn = $('deleteBtn');
@@ -1021,6 +1052,7 @@ async function refreshSavedDots() {
 }
 function shiftDailyDate(n) {
   const d = $('dDate').value || todayLocalISO();
+  if (n < 0 && isLocked(shiftISO(d, n))) return showToast(lockMsg(), 'error', 'dailyToast');
   $('dDate').value = shiftISO(d, n);
   $('dDate').dispatchEvent(new Event('change'));
 }
@@ -1077,6 +1109,7 @@ $('dailySaveBtn').addEventListener('click', async () => {
   const date = $('dDate').value;
   if (!shop) return showToast('Pick a shop', 'error', 'dailyToast');
   if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return showToast('Pick a date', 'error', 'dailyToast');
+  if (isLocked(date)) return showToast(lockMsg(), 'error', 'dailyToast');
 
   const { sale, collection, neighbourPaid, expenses } = readDaily();
   const acct = neighbourAccount(shop);
@@ -1555,6 +1588,7 @@ $('advForm').addEventListener('submit', async (e) => {
   const name = $('advName').value, amount = Math.round(parseFloat($('advAmount').value) || 0), date = $('advDate').value;
   if (!name || amount <= 0 || !date) return showToast('Pick a person, an amount and a date', 'error', 'advToast');
   const bank = $('advFrom').value === 'bank', earlier = $('advFrom').value === 'earlier';
+  if (!earlier && isLocked(date)) return showToast(lockMsg(), 'error', 'advToast');
   const btn = $('advSave');
   btn.disabled = true;
   try {
