@@ -1,6 +1,7 @@
 // /api/drawer — the Palladium manager's cash drawer (sheet shop "Warehouse", see _google.js).
 //   GET                                   cash in hand, this month's entries, and every sale not paid yet
-//   POST { kind:'expense', amount, note } Other Expense, Cash Out
+//   POST { kind:'expense', amount, note } Other Expense, Cash Out (Salary when the note says
+//        salary/advance, e.g. "Phyoe Salary", so Finance → Payday counts it like a shop pay-out)
 //   POST { kind:'sale', amount, note, pay, who, ref }
 //        pay 'cash'   → Retail Sale, Cash In (into the drawer)
 //        pay 'bank'   → Retail Sale, Bank In (transfer / QR to the company bank, not the drawer)
@@ -78,7 +79,7 @@ function planRow(b, rows, day, by) {
     const note = String(b.note || '').trim().slice(0, 120);
     if (!(amount > 0) || amount > 200000) return { error: 'Type the amount in baht' };
     if (!note) return { error: 'Write what the money was for' };
-    return { values: row('', 'Other Expense', 0, 0, amount, 0, note) };
+    return { values: row('', /salar|advance/i.test(note) ? 'Salary' : 'Other Expense', 0, 0, amount, 0, note) };
   }
 
   if (b.kind === 'sale') {
