@@ -138,7 +138,7 @@ function mockCards(from, to) {
     out.push(
       { day: d, employee: 'Aye', shop: 'Bicasso 1', inAt: `${d} 09:52`, outAt: `${d} 21:34` },
       { day: d, employee: 'Mon', shop: 'Bicasso 1', inAt: `${d} ${out.length % 3 ? '10:25' : '11:10'}`, outAt: `${d} 21:31` },
-      { day: d, employee: 'Pyone Cho', shop: 'Bicasso 1', inAt: `${d} 13:00`, outAt: `${d} 21:00` },
+      { day: d, employee: 'Pyone Cho', shop: 'Bicasso 1', inAt: `${d} 13:10`, outAt: `${d} 21:00` },
       { day: d, employee: 'Sub Kumar', shop: 'Nana', inAt: `${d} 12:58`, outAt: `${next} 00:05` },
       { day: d, employee: 'Sandeep', shop: 'Bicasso 1', inAt: '', outAt: `${d} 21:11` },
     );

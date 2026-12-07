@@ -1954,12 +1954,12 @@ function clockHtml(r) {
   // empty = "Missing" in Loyverse: the person forgot to clock in or out
   const missing = '<span class="st-flag open">Missing</span>';
   const out = (l) => (l.out ? esc(l.out) : l.open ? '<span class="st-flag open">still clocked in</span>' : missing);
-  // Burmelin late rule: by 10:30 on time; 10:31–12:30 late (7 days a month); after 12:30 flagged;
+  // Burmelin late rule: by 10:30 on time; 10:31–1 PM late (7 days a month); after 1 PM flagged;
   // only one person late a day
   const lateFlag = (l) => {
     const x = l.lateRule;
     if (!x) return '';
-    const tags = [x.kind === 'veryLate' ? '<span class="st-flag">Late after 12:30</span>' : `<span class="st-flag open">Late ${x.n}/${Timecards.LATE_RULE.perMonth}</span>`];
+    const tags = [x.kind === 'veryLate' ? '<span class="st-flag">Late after 1 PM</span>' : `<span class="st-flag open">Late ${x.n}/${Timecards.LATE_RULE.perMonth}</span>`];
     if (x.kind === 'veryLate') tags.push(`<span class="st-flag open">${x.n}/${Timecards.LATE_RULE.perMonth}</span>`);
     if (x.over) tags.push('<span class="st-flag">Over 7 days</span>');
     if (x.together) tags.push('<span class="st-flag">2 late today</span>');
@@ -1996,9 +1996,9 @@ function clockHtml(r) {
     const [y, mo] = m.month.split('-').map(Number);
     const max = Timecards.LATE_RULE.perMonth;
     return `<h3>Burmelin late days · ${MONTH_NAMES[mo - 1]} ${y} <span>${m.month === r.to.slice(0, 7) ? 'up to ' + longDate(r.to) : 'whole month'}</span></h3>
-    <p class="note">On time = in by 10:30. Late = 10:31 to 12:30, allowed ${max} days a month. After 12:30 is always flagged. Only one person may be late on a day. First-half leave is not late. Forgot to clock in is flagged, not counted as late.</p>
+    <p class="note">On time = in by 10:30. Late = 10:31 to 1:00 PM, allowed ${max} days a month. After 1:00 PM is always flagged. Only one person may be late on a day. First-half leave is not late. Forgot to clock in is flagged, not counted as late.</p>
     <table class="st-list">
-      <thead><tr><th>Name</th><th class="num">Late days used</th><th class="num">After 12:30</th><th class="num">Late with someone else</th><th class="num">Forgot to clock in</th></tr></thead>
+      <thead><tr><th>Name</th><th class="num">Late days used</th><th class="num">After 1 PM</th><th class="num">Late with someone else</th><th class="num">Forgot to clock in</th></tr></thead>
       <tbody>${m.people.map((p) => `<tr><td><b>${esc(p.employee)}</b></td>
         <td class="num">${p.used} / ${max}${p.over ? ' <span class="st-flag">Over by ' + p.over + '</span>' : ''}</td>
         <td class="num">${p.veryLate ? '<span class="st-flag">' + p.veryLate + '</span>' : '–'}</td>

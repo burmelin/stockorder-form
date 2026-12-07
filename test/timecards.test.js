@@ -139,15 +139,15 @@ test('clock-in "Missing" is kept (shown as Missing), clock-out "Missing" too; Bi
   assert.strictEqual(rep.totals.find((p) => p.employee === 'Sandeep').noIn, 1);
 });
 
-test('Burmelin late rule: on time by 10:30, 7 late days a month, after 12:30, two late the same day, first-half leave', () => {
+test('Burmelin late rule: on time by 10:30, 7 late days a month, after 1 PM, two late the same day, first-half leave', () => {
   const B = 'Bicasso 1';
   const cards = [];
   // Sunil late (10:45) on 1–8 Dec: the 8th is over 7
   for (let d = 1; d <= 8; d++) cards.push({ day: `2026-12-0${d}`, employee: 'Sunil', shop: B, inAt: `2026-12-0${d} 10:45`, outAt: `2026-12-0${d} 21:30` });
   cards.push(
     { day: '2026-12-01', employee: 'Kumar', shop: 'Bicasso 2', inAt: '2026-12-01 10:30', outAt: '2026-12-01 21:30' },   // on time (10:30)
-    { day: '2026-12-02', employee: 'Kumar', shop: 'Bicasso 2', inAt: '2026-12-02 12:30', outAt: '2026-12-02 21:30' },   // late, allowed, but with Sunil
-    { day: '2026-12-03', employee: 'Kumar', shop: 'Bicasso 2', inAt: '2026-12-03 12:31', outAt: '2026-12-03 21:30' },   // after 12:30
+    { day: '2026-12-02', employee: 'Kumar', shop: 'Bicasso 2', inAt: '2026-12-02 13:00', outAt: '2026-12-02 21:30' },   // late, allowed, but with Sunil
+    { day: '2026-12-03', employee: 'Kumar', shop: 'Bicasso 2', inAt: '2026-12-03 13:01', outAt: '2026-12-03 21:30' },   // after 1 PM
     { day: '2026-12-04', employee: 'Sandeep', shop: B, inAt: '2026-12-04 15:45', outAt: '2026-12-04 21:30' },          // first-half leave
     { day: '2026-12-05', employee: 'Sandeep', shop: B, inAt: '', outAt: '2026-12-05 21:30' },                         // forgot to clock in
     { day: '2026-12-04', employee: 'Aye', shop: 'Nana', inAt: '2026-12-04 15:00', outAt: '2026-12-04 23:59' },          // Nana: no rule

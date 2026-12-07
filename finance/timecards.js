@@ -17,13 +17,13 @@
   const SHOW_SHOP = { 'Bicasso 1': 'Burmelin' };
   const DAY_START_HOUR = 5;
   const GRACE_MIN = 10;   // up to 10 minutes after opening / before closing counts as on time
-  // Burmelin late rule (owner, 7 Dec 2026). Not Nana.
+  // Burmelin late rule (owner, 7 Dec 2026; cut-off moved from 12:30 to 1 PM the same day). Not Nana.
   //  - clock in by 10:30 = on time
-  //  - 10:31 to 12:30 = late: allowed up to 7 days a month per person
-  //  - after 12:30 = always flagged (and it still counts as one of the 7)
+  //  - 10:31 to 13:00 = late: allowed up to 7 days a month per person
+  //  - after 13:00 (1 PM) = always flagged (and it still counts as one of the 7)
   //  - only one person may be late on a day: two or more late the same day are all flagged
   //  - approved first-half leave that day = not late
-  const LATE_RULE = { shops: ['Bicasso 1', 'Bicasso 2'], open: '10:00', graceMin: 30, maxMin: 150, perMonth: 7 };
+  const LATE_RULE = { shops: ['Bicasso 1', 'Bicasso 2'], open: '10:00', graceMin: 30, maxMin: 180, perMonth: 7 };
   const MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
   const pad = (n) => String(n).padStart(2, '0');
 
