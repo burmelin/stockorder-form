@@ -1926,7 +1926,8 @@ async function loadClock() {
   if (redraw) { state.hidden = true; doc.classList.add('stale'); }
   else { state.hidden = false; state.textContent = 'Loading…'; }
   try {
-    const resp = await api(`/api/timecards?from=${from}&to=${to}`);
+    // from the 1st of the month, so the Burmelin late days count the whole month
+    const resp = await api(`/api/timecards?from=${from.slice(0, 7)}-01&to=${to}`);
     const data = await resp.json();
     if (!resp.ok) throw new Error(data.error || 'Server error');
     const status = $('clockStatus');
@@ -1935,7 +1936,7 @@ async function loadClock() {
         ? `Timecards saved up to ${longDate(data.lastDay, true)}${data.uploaded ? ` · last upload ${longDate(data.uploaded)}` : ''}.`
         : 'No timecards uploaded yet.';
     }
-    CLOCK = { ...Timecards.build(data.cards || [], from, to), lastDay: data.lastDay, month: data.month, leave: data.leave, madeAt: new Date() };
+    CLOCK = { ...Timecards.build(data.cards || [], from, to, { firstHalf: data.firstHalf }), lastDay: data.lastDay, month: data.month, leave: data.leave, madeAt: new Date() };
     doc.innerHTML = clockHtml(CLOCK);
     state.hidden = true;
   } catch (err) {
@@ -1953,7 +1954,18 @@ function clockHtml(r) {
   // empty = "Missing" in Loyverse: the person forgot to clock in or out
   const missing = '<span class="st-flag open">Missing</span>';
   const out = (l) => (l.out ? esc(l.out) : l.open ? '<span class="st-flag open">still clocked in</span>' : missing);
-  const inn = (l) => (l.in ? esc(l.in) : missing);
+  // Burmelin late rule: by 10:30 on time; 10:31–12:30 late (7 days a month); after 12:30 flagged;
+  // only one person late a day
+  const lateFlag = (l) => {
+    const x = l.lateRule;
+    if (!x) return '';
+    const tags = [x.kind === 'veryLate' ? '<span class="st-flag">Late after 12:30</span>' : `<span class="st-flag open">Late ${x.n}/${Timecards.LATE_RULE.perMonth}</span>`];
+    if (x.kind === 'veryLate') tags.push(`<span class="st-flag open">${x.n}/${Timecards.LATE_RULE.perMonth}</span>`);
+    if (x.over) tags.push('<span class="st-flag">Over 7 days</span>');
+    if (x.together) tags.push('<span class="st-flag">2 late today</span>');
+    return '<br>' + tags.join(' ');
+  };
+  const inn = (l) => (l.in ? esc(l.in) : missing) + lateFlag(l);
 
   const empty = `<p class="st-none">No timecards in these dates.${r.lastDay && r.lastDay < r.from ? ` Timecards are saved up to ${longDate(r.lastDay)}: upload a newer export.` : r.lastDay ? '' : ' Upload the Loyverse timecards file first.'}</p>`;
 
@@ -1978,12 +1990,27 @@ function clockHtml(r) {
           <td class="nowrap">${out(l)}</td><td class="num">${l.hours == null ? '' : clockHours(l.hours)}</td></tr>`).join('')).join('')}</tbody>
     </table>` : '';
 
+  const lateRows = (r.lateMonths || []).map((m) => {
+    const [y, mo] = m.month.split('-').map(Number);
+    const max = Timecards.LATE_RULE.perMonth;
+    return `<h3>Burmelin late days · ${MONTH_NAMES[mo - 1]} ${y} <span>${m.month === r.to.slice(0, 7) ? 'up to ' + longDate(r.to) : 'whole month'}</span></h3>
+    <p class="note">On time = in by 10:30. Late = 10:31 to 12:30, allowed ${max} days a month. After 12:30 is always flagged. Only one person may be late on a day. First-half leave is not late.</p>
+    <table class="st-list">
+      <thead><tr><th>Name</th><th class="num">Late days used</th><th class="num">After 12:30</th><th class="num">Late with someone else</th></tr></thead>
+      <tbody>${m.people.map((p) => `<tr><td><b>${esc(p.employee)}</b></td>
+        <td class="num">${p.used} / ${max}${p.over ? ' <span class="st-flag">Over by ' + p.over + '</span>' : ''}</td>
+        <td class="num">${p.veryLate ? '<span class="st-flag">' + p.veryLate + '</span>' : '–'}</td>
+        <td class="num">${p.together ? '<span class="st-flag">' + p.together + '</span>' : '–'}</td></tr>`).join('')}</tbody>
+    </table>`;
+  }).join('');
+
   return `
     <header class="st-head">
       <div><div class="st-brand">Burmelin</div><h2>Clock in / out</h2><div class="st-period">${period}</div></div>
       <div class="st-made">Made ${longDate(isoOf(r.madeAt))}, ${r.madeAt.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })}<br>From the Loyverse Time clock</div>
     </header>
     ${days || empty}
+    ${r.days.length ? lateRows : ''}
     ${leave}`;
 }
 

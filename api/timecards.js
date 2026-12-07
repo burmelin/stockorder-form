@@ -79,6 +79,17 @@ function leaveFromRows(values, month) {
   return [...people.values()].sort((a, b) => a.name.localeCompare(b.name));
 }
 
+// Approved first-half leave between from and to: [{ name, date }]. For the Burmelin late
+// rule, someone off for the first half isn't late when they come in the afternoon.
+function firstHalfFromRows(values, from, to) {
+  const head = ((values || [])[0] || []).map((h) => String(h).trim().toLowerCase());
+  const [nameC, dateC, statusC, halfC] = ['name', 'date', 'status', 'half day'].map((n) => head.indexOf(n));
+  if (nameC < 0 || dateC < 0 || statusC < 0 || halfC < 0) return [];
+  return values.slice(1).map((r) => ({ name: String(r[nameC] || '').trim(), date: String(r[dateC] || '').trim().slice(0, 10), status: String(r[statusC] || '').trim(), half: String(r[halfC] || '') }))
+    .filter((l) => l.name && l.status === 'Approved' && /first|morning/i.test(l.half) && l.date >= from && l.date <= to)
+    .map(({ name, date }) => ({ name, date }));
+}
+
 async function readAll(sheets) {
   try {
     return (await sheets.spreadsheets.values.get({ spreadsheetId: SHEET_ID, range: `'${TAB}'!A1:H` })).data.values || [];
@@ -126,7 +137,7 @@ function mockCards(from, to) {
     const next = new Date(Date.parse(d) + 86400000).toISOString().slice(0, 10);
     out.push(
       { day: d, employee: 'Aye', shop: 'Bicasso 1', inAt: `${d} 09:52`, outAt: `${d} 21:34` },
-      { day: d, employee: 'Mon', shop: 'Bicasso 1', inAt: `${d} 10:25`, outAt: `${d} 21:31` },
+      { day: d, employee: 'Mon', shop: 'Bicasso 1', inAt: `${d} ${out.length % 3 ? '10:25' : '11:10'}`, outAt: `${d} 21:31` },
       { day: d, employee: 'Pyone Cho', shop: 'Bicasso 1', inAt: `${d} 13:00`, outAt: `${d} 21:00` },
       { day: d, employee: 'Sub Kumar', shop: 'Nana', inAt: `${d} 12:58`, outAt: `${next} 00:05` },
       { day: d, employee: 'Sandeep', shop: 'Bicasso 1', inAt: '', outAt: `${d} 21:11` },
@@ -149,7 +160,7 @@ module.exports = async function handler(req, res) {
     const leave = leaveFromRows([['Request ID', 'Requested', 'Employee ID', 'Name', 'Type', 'Date', 'Reason', 'Status', 'Decided', 'Owner note', 'Half day'],
       ['1', '', 'S1', 'Aye', 'Day off', `${month}-04`, '', 'Approved', '', '', ''], ['2', '', 'S1', 'Aye', 'Sick leave', `${month}-09`, '', 'Approved', '', '', 'First half'],
       ['3', '', 'S2', 'Mon', 'Day off', `${month}-20`, '', 'Pending', '', '', '']], month);
-    return res.json({ ok: true, mock: true, from, to, cards: mockCards(from, to), lastDay: to, uploaded: to, month, leave });
+    return res.json({ ok: true, mock: true, from, to, cards: mockCards(from, to), lastDay: to, uploaded: to, month, leave, firstHalf: [] });
   }
   try {
     const sheets = getSheetsClient();
@@ -158,10 +169,11 @@ module.exports = async function handler(req, res) {
     const lv = await leaveRead;
     if (lv.err) console.error('Leave tab:', lv.err.message);
     const leave = lv.err ? null : leaveFromRows(lv.data.values || [], month);
+    const firstHalf = lv.err ? [] : firstHalfFromRows(lv.data.values || [], from, to);
     const all = values.slice(1).filter((r) => r[0]);
     const lastDay = all.reduce((m, r) => (String(r[0]) > m ? String(r[0]) : m), '');
     const uploaded = all.reduce((m, r) => (String(r[7] || '') > m ? String(r[7]) : m), '');
-    res.json({ ok: true, from, to, cards: rowsToCards(values, from, to), lastDay, uploaded, month, leave });
+    res.json({ ok: true, from, to, cards: rowsToCards(values, from, to), lastDay, uploaded, month, leave, firstHalf });
   } catch (err) {
     console.error(err);
     res.status(500).json({ error: 'Could not read the timecards: ' + err.message });
@@ -170,3 +182,4 @@ module.exports = async function handler(req, res) {
 module.exports.mergeRows = mergeRows;
 module.exports.shopFor = shopFor;
 module.exports.leaveFromRows = leaveFromRows;
+module.exports.firstHalfFromRows = firstHalfFromRows;
