@@ -17,6 +17,13 @@
   const SHOW_SHOP = { 'Bicasso 1': 'Burmelin' };
   const DAY_START_HOUR = 5;
   const GRACE_MIN = 10;   // up to 10 minutes after opening / before closing counts as on time
+  // Burmelin late rule (owner, 7 Dec 2026; cut-off moved from 12:30 to 1 PM the same day). Not Nana.
+  //  - clock in by 10:30 = on time
+  //  - 10:31 to 13:00 = late: allowed up to 7 days a month per person
+  //  - after 13:00 (1 PM) = always flagged (and it still counts as one of the 7)
+  //  - only one person may be late on a day: two or more late the same day are all flagged
+  //  - approved first-half leave that day = not late
+  const LATE_RULE = { shops: ['Bicasso 1', 'Bicasso 2'], open: '10:00', graceMin: 30, maxMin: 180, perMonth: 7 };
   const MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
   const pad = (n) => String(n).padStart(2, '0');
 
@@ -179,9 +186,61 @@
     return { cards, from: days[0] || '', to: days[days.length - 1] || '', skipped, noClockIn, dayFirst };
   }
 
+  // ---- Burmelin late days ----
+  // cards as saved ({ day, employee, shop, inAt }), counted from the 1st of each month up to `to`.
+  // firstHalf: [{ name, date }] approved first-half leave (names matched ignoring case and spaces).
+  // -> { days: Map 'day|employee' -> { at, kind: 'late'|'veryLate', n, over, together },
+  //      months: { 'YYYY-MM': [{ employee, used, veryLate, together, over, noIn }] } }
+  function lateDays(cards, to, firstHalf) {
+    const norm = (x) => String(x || '').toLowerCase().replace(/\s+/g, '');
+    const excused = new Set((firstHalf || []).map((l) => norm(l.name) + '|' + l.date));
+    const [oh, om] = LATE_RULE.open.split(':').map(Number);
+    // each person's first clock-in of the day at Burmelin
+    const first = new Map(), noIn = [];
+    for (const c of cards) {
+      if (!LATE_RULE.shops.includes(c.shop)) continue;
+      // clock-in "Missing" (forgot): flagged and counted, but not as a late day (time unknown)
+      if (!c.inAt) { const d = c.day || (c.outAt && c.outAt !== 'Open' ? businessDay(c.outAt) : ''); if (d && (!to || d <= to)) noIn.push({ day: d, employee: c.employee }); continue; }
+      const day = c.day || businessDay(c.inAt);
+      if (to && day > to) continue;
+      const k = day + '|' + c.employee;
+      if (!first.has(k) || c.inAt < first.get(k).at) first.set(k, { day, employee: c.employee, at: c.inAt });
+    }
+    const days = new Map(), perDay = new Map(), months = {};
+    const person = (month, employee) => {
+      months[month] = months[month] || new Map();
+      if (!months[month].has(employee)) months[month].set(employee, { employee, used: 0, veryLate: 0, together: 0, over: 0, noIn: 0 });
+      return months[month].get(employee);
+    };
+    [...first.values()].sort((a, b) => (a.day + a.at < b.day + b.at ? -1 : 1)).forEach((f) => {
+      const p = person(f.day.slice(0, 7), f.employee);
+      let mins = (+f.at.slice(11, 13)) * 60 + (+f.at.slice(14, 16)) - (oh * 60 + om);
+      if (f.at.slice(0, 10) !== f.day) mins += 24 * 60;
+      if (mins <= LATE_RULE.graceMin || excused.has(norm(f.employee) + '|' + f.day)) return;
+      p.used++;
+      const kind = mins > LATE_RULE.maxMin ? 'veryLate' : 'late';
+      if (kind === 'veryLate') p.veryLate++;
+      const over = p.used > LATE_RULE.perMonth;
+      if (over) p.over++;
+      days.set(f.day + '|' + f.employee, { at: f.at, kind, n: p.used, over, together: false });
+      perDay.set(f.day, (perDay.get(f.day) || []).concat(f.employee));
+    });
+    const noInSeen = new Set();
+    for (const n of noIn) { const k = n.day + '|' + n.employee; if (!noInSeen.has(k)) { noInSeen.add(k); person(n.day.slice(0, 7), n.employee).noIn++; } }
+    for (const [day, names] of perDay) {
+      if (names.length < 2) continue;
+      for (const n of names) { days.get(day + '|' + n).together = true; person(day.slice(0, 7), n).together++; }
+    }
+    const out = {};
+    for (const [m, ppl] of Object.entries(months)) out[m] = [...ppl.values()].sort((a, b) => a.employee.localeCompare(b.employee));
+    return { days, months: out };
+  }
+
   // ---- the report ----
   // cards: [{ day, employee, shop, inAt, outAt }] as saved -> days and per-person totals
-  function build(cards, from, to) {
+  // opts.firstHalf: approved first-half leave, for the Burmelin late rule
+  function build(cards, from, to, opts) {
+    const lateInfo = lateDays(cards, to, opts && opts.firstHalf);
     const toMin = (t) => { const [h, m] = t.split(':').map(Number); return h * 60 + m; };
     const dayMin = (st) => { const h = +st.slice(11, 13), m = +st.slice(14, 16); return (h < DAY_START_HOUR ? h + 24 : h) * 60 + m; };
     const show = (st, day) => (st ? st.slice(11, 16) + (st.slice(0, 10) !== day ? ' (next day)' : '') : '');
@@ -196,6 +255,8 @@
       const hours = SHOP_HOURS[c.shop];
       // in / out '' = "Missing" in Loyverse (forgot to clock in or out): no hours for that day
       const line = { employee: c.employee, shop: SHOW_SHOP[c.shop] || c.shop, in: show(c.inAt, day), out: show(c.outAt, day), hours: null, late: 0, early: 0, open, at: c.inAt || c.outAt };
+      const lr = c.inAt && lateInfo.days.get(day + '|' + c.employee);
+      if (lr && lr.at === c.inAt) line.lateRule = { kind: lr.kind, n: lr.n, over: lr.over, together: lr.together };
       if (hours && c.inAt) {
         const late = dayMin(c.inAt) - toMin(hours[0]);
         if (late > GRACE_MIN) line.late = late;
@@ -219,10 +280,13 @@
     }));
     const totals = [...people.values()].sort((a, b) => a.employee.localeCompare(b.employee))
       .map((p) => ({ employee: p.employee, days: p.days.size, hours: Math.round(p.hours * 100) / 100, late: p.late, early: p.early, open: p.open, noIn: p.noIn }));
-    return { from, to, days, totals };
+    // late-day counts for each month the report shows
+    const lateMonths = Object.keys(lateInfo.months).filter((m) => (!from || m >= from.slice(0, 7)) && (!to || m <= to.slice(0, 7))).sort()
+      .map((m) => ({ month: m, people: lateInfo.months[m] }));
+    return { from, to, days, totals, lateMonths };
   }
 
-  const api = { SHOP_HOURS, SHOW_SHOP, parseCsv, parseTimecards, businessDay, build };
+  const api = { SHOP_HOURS, SHOW_SHOP, LATE_RULE, lateDays, parseCsv, parseTimecards, businessDay, build };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.Timecards = api;
 })(typeof window !== 'undefined' ? window : globalThis);

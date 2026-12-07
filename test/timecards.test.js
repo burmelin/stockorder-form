@@ -138,3 +138,41 @@ test('clock-in "Missing" is kept (shown as Missing), clock-out "Missing" too; Bi
   assert.deepStrictEqual([a.shop, a.in, a.out], ['Burmelin', '10:02', '']);
   assert.strictEqual(rep.totals.find((p) => p.employee === 'Sandeep').noIn, 1);
 });
+
+test('Burmelin late rule: on time by 10:30, 7 late days a month, after 1 PM, two late the same day, first-half leave', () => {
+  const B = 'Bicasso 1';
+  const cards = [];
+  // Sunil late (10:45) on 1–8 Dec: the 8th is over 7
+  for (let d = 1; d <= 8; d++) cards.push({ day: `2026-12-0${d}`, employee: 'Sunil', shop: B, inAt: `2026-12-0${d} 10:45`, outAt: `2026-12-0${d} 21:30` });
+  cards.push(
+    { day: '2026-12-01', employee: 'Kumar', shop: 'Bicasso 2', inAt: '2026-12-01 10:30', outAt: '2026-12-01 21:30' },   // on time (10:30)
+    { day: '2026-12-02', employee: 'Kumar', shop: 'Bicasso 2', inAt: '2026-12-02 13:00', outAt: '2026-12-02 21:30' },   // late, allowed, but with Sunil
+    { day: '2026-12-03', employee: 'Kumar', shop: 'Bicasso 2', inAt: '2026-12-03 13:01', outAt: '2026-12-03 21:30' },   // after 1 PM
+    { day: '2026-12-04', employee: 'Sandeep', shop: B, inAt: '2026-12-04 15:45', outAt: '2026-12-04 21:30' },          // first-half leave
+    { day: '2026-12-05', employee: 'Sandeep', shop: B, inAt: '', outAt: '2026-12-05 21:30' },                         // forgot to clock in
+    { day: '2026-12-04', employee: 'Aye', shop: 'Nana', inAt: '2026-12-04 15:00', outAt: '2026-12-04 23:59' },          // Nana: no rule
+  );
+  const r = T.build(cards, '2026-12-02', '2026-12-08', { firstHalf: [{ name: 'sandeep', date: '2026-12-04' }] });
+  const line = (day, who) => r.days.find((d) => d.date === day).lines.find((l) => l.employee === who);
+  assert.deepStrictEqual(line('2026-12-02', 'Sunil').lateRule, { kind: 'late', n: 2, over: false, together: true });   // counts 1 Dec too
+  assert.deepStrictEqual(line('2026-12-02', 'Kumar').lateRule, { kind: 'late', n: 1, over: false, together: true });
+  assert.deepStrictEqual(line('2026-12-03', 'Kumar').lateRule, { kind: 'veryLate', n: 2, over: false, together: true });
+  assert.deepStrictEqual(line('2026-12-08', 'Sunil').lateRule, { kind: 'late', n: 8, over: true, together: false });
+  assert.strictEqual(line('2026-12-04', 'Sandeep').lateRule, undefined);
+  assert.strictEqual(line('2026-12-04', 'Aye').lateRule, undefined);
+  assert.strictEqual(r.days.some((d) => d.date === '2026-12-01'), false);   // 1 Dec counted, not shown
+  assert.deepStrictEqual(r.lateMonths, [{ month: '2026-12', people: [
+    { employee: 'Kumar', used: 2, veryLate: 1, together: 2, over: 0, noIn: 0 },
+    { employee: 'Sandeep', used: 0, veryLate: 0, together: 0, over: 0, noIn: 1 },
+    { employee: 'Sunil', used: 8, veryLate: 0, together: 2, over: 1, noIn: 0 },
+  ] }]);
+});
+
+test('first-half leave read from the Leave tab', () => {
+  const { firstHalfFromRows } = require('../api/timecards');
+  const rows = [['Request ID', 'Requested', 'Employee ID', 'Name', 'Type', 'Date', 'Reason', 'Status', 'Decided', 'Owner note', 'Half day'],
+    ['1', '', '', 'Sandeep', 'Day off', '2026-12-04', '', 'Approved', '', '', 'First half'],
+    ['2', '', '', 'Sunil', 'Day off', '2026-12-05', '', 'Approved', '', '', 'Second half'],
+    ['3', '', '', 'Kumar', 'Day off', '2026-12-06', '', 'Pending', '', '', 'First half']];
+  assert.deepStrictEqual(firstHalfFromRows(rows, '2026-12-01', '2026-12-31'), [{ name: 'Sandeep', date: '2026-12-04' }]);
+});
