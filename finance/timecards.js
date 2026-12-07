@@ -190,15 +190,17 @@
   // cards as saved ({ day, employee, shop, inAt }), counted from the 1st of each month up to `to`.
   // firstHalf: [{ name, date }] approved first-half leave (names matched ignoring case and spaces).
   // -> { days: Map 'day|employee' -> { at, kind: 'late'|'veryLate', n, over, together },
-  //      months: { 'YYYY-MM': [{ employee, used, veryLate, together, over }] } }
+  //      months: { 'YYYY-MM': [{ employee, used, veryLate, together, over, noIn }] } }
   function lateDays(cards, to, firstHalf) {
     const norm = (x) => String(x || '').toLowerCase().replace(/\s+/g, '');
     const excused = new Set((firstHalf || []).map((l) => norm(l.name) + '|' + l.date));
     const [oh, om] = LATE_RULE.open.split(':').map(Number);
     // each person's first clock-in of the day at Burmelin
-    const first = new Map();
+    const first = new Map(), noIn = [];
     for (const c of cards) {
-      if (!c.inAt || !LATE_RULE.shops.includes(c.shop)) continue;
+      if (!LATE_RULE.shops.includes(c.shop)) continue;
+      // clock-in "Missing" (forgot): flagged and counted, but not as a late day (time unknown)
+      if (!c.inAt) { const d = c.day || (c.outAt && c.outAt !== 'Open' ? businessDay(c.outAt) : ''); if (d && (!to || d <= to)) noIn.push({ day: d, employee: c.employee }); continue; }
       const day = c.day || businessDay(c.inAt);
       if (to && day > to) continue;
       const k = day + '|' + c.employee;
@@ -207,7 +209,7 @@
     const days = new Map(), perDay = new Map(), months = {};
     const person = (month, employee) => {
       months[month] = months[month] || new Map();
-      if (!months[month].has(employee)) months[month].set(employee, { employee, used: 0, veryLate: 0, together: 0, over: 0 });
+      if (!months[month].has(employee)) months[month].set(employee, { employee, used: 0, veryLate: 0, together: 0, over: 0, noIn: 0 });
       return months[month].get(employee);
     };
     [...first.values()].sort((a, b) => (a.day + a.at < b.day + b.at ? -1 : 1)).forEach((f) => {
@@ -223,6 +225,8 @@
       days.set(f.day + '|' + f.employee, { at: f.at, kind, n: p.used, over, together: false });
       perDay.set(f.day, (perDay.get(f.day) || []).concat(f.employee));
     });
+    const noInSeen = new Set();
+    for (const n of noIn) { const k = n.day + '|' + n.employee; if (!noInSeen.has(k)) { noInSeen.add(k); person(n.day.slice(0, 7), n.employee).noIn++; } }
     for (const [day, names] of perDay) {
       if (names.length < 2) continue;
       for (const n of names) { days.get(day + '|' + n).together = true; person(day.slice(0, 7), n).together++; }

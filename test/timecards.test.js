@@ -149,6 +149,7 @@ test('Burmelin late rule: on time by 10:30, 7 late days a month, after 12:30, tw
     { day: '2026-12-02', employee: 'Kumar', shop: 'Bicasso 2', inAt: '2026-12-02 12:30', outAt: '2026-12-02 21:30' },   // late, allowed, but with Sunil
     { day: '2026-12-03', employee: 'Kumar', shop: 'Bicasso 2', inAt: '2026-12-03 12:31', outAt: '2026-12-03 21:30' },   // after 12:30
     { day: '2026-12-04', employee: 'Sandeep', shop: B, inAt: '2026-12-04 15:45', outAt: '2026-12-04 21:30' },          // first-half leave
+    { day: '2026-12-05', employee: 'Sandeep', shop: B, inAt: '', outAt: '2026-12-05 21:30' },                         // forgot to clock in
     { day: '2026-12-04', employee: 'Aye', shop: 'Nana', inAt: '2026-12-04 15:00', outAt: '2026-12-04 23:59' },          // Nana: no rule
   );
   const r = T.build(cards, '2026-12-02', '2026-12-08', { firstHalf: [{ name: 'sandeep', date: '2026-12-04' }] });
@@ -161,9 +162,9 @@ test('Burmelin late rule: on time by 10:30, 7 late days a month, after 12:30, tw
   assert.strictEqual(line('2026-12-04', 'Aye').lateRule, undefined);
   assert.strictEqual(r.days.some((d) => d.date === '2026-12-01'), false);   // 1 Dec counted, not shown
   assert.deepStrictEqual(r.lateMonths, [{ month: '2026-12', people: [
-    { employee: 'Kumar', used: 2, veryLate: 1, together: 2, over: 0 },
-    { employee: 'Sandeep', used: 0, veryLate: 0, together: 0, over: 0 },
-    { employee: 'Sunil', used: 8, veryLate: 0, together: 2, over: 1 },
+    { employee: 'Kumar', used: 2, veryLate: 1, together: 2, over: 0, noIn: 0 },
+    { employee: 'Sandeep', used: 0, veryLate: 0, together: 0, over: 0, noIn: 1 },
+    { employee: 'Sunil', used: 8, veryLate: 0, together: 2, over: 1, noIn: 0 },
   ] }]);
 });
 

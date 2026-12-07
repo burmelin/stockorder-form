@@ -1965,7 +1965,9 @@ function clockHtml(r) {
     if (x.together) tags.push('<span class="st-flag">2 late today</span>');
     return '<br>' + tags.join(' ');
   };
-  const inn = (l) => (l.in ? esc(l.in) : missing) + lateFlag(l);
+  // Burmelin: a forgotten clock-in is flagged (owner, 7 Dec 2026)
+  const burmelin = (l) => l.shop === 'Burmelin' || l.shop === 'Bicasso 2';
+  const inn = (l) => (l.in ? esc(l.in) : burmelin(l) ? '<span class="st-flag">Missing</span>' : missing) + lateFlag(l);
 
   const empty = `<p class="st-none">No timecards in these dates.${r.lastDay && r.lastDay < r.from ? ` Timecards are saved up to ${longDate(r.lastDay)}: upload a newer export.` : r.lastDay ? '' : ' Upload the Loyverse timecards file first.'}</p>`;
 
@@ -1994,13 +1996,14 @@ function clockHtml(r) {
     const [y, mo] = m.month.split('-').map(Number);
     const max = Timecards.LATE_RULE.perMonth;
     return `<h3>Burmelin late days · ${MONTH_NAMES[mo - 1]} ${y} <span>${m.month === r.to.slice(0, 7) ? 'up to ' + longDate(r.to) : 'whole month'}</span></h3>
-    <p class="note">On time = in by 10:30. Late = 10:31 to 12:30, allowed ${max} days a month. After 12:30 is always flagged. Only one person may be late on a day. First-half leave is not late.</p>
+    <p class="note">On time = in by 10:30. Late = 10:31 to 12:30, allowed ${max} days a month. After 12:30 is always flagged. Only one person may be late on a day. First-half leave is not late. Forgot to clock in is flagged, not counted as late.</p>
     <table class="st-list">
-      <thead><tr><th>Name</th><th class="num">Late days used</th><th class="num">After 12:30</th><th class="num">Late with someone else</th></tr></thead>
+      <thead><tr><th>Name</th><th class="num">Late days used</th><th class="num">After 12:30</th><th class="num">Late with someone else</th><th class="num">Forgot to clock in</th></tr></thead>
       <tbody>${m.people.map((p) => `<tr><td><b>${esc(p.employee)}</b></td>
         <td class="num">${p.used} / ${max}${p.over ? ' <span class="st-flag">Over by ' + p.over + '</span>' : ''}</td>
         <td class="num">${p.veryLate ? '<span class="st-flag">' + p.veryLate + '</span>' : '–'}</td>
-        <td class="num">${p.together ? '<span class="st-flag">' + p.together + '</span>' : '–'}</td></tr>`).join('')}</tbody>
+        <td class="num">${p.together ? '<span class="st-flag">' + p.together + '</span>' : '–'}</td>
+        <td class="num">${p.noIn ? '<span class="st-flag">' + p.noIn + '</span>' : '–'}</td></tr>`).join('')}</tbody>
     </table>`;
   }).join('');
 
