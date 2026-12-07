@@ -176,3 +176,39 @@ test('first-half leave read from the Leave tab', () => {
     ['3', '', '', 'Kumar', 'Day off', '2026-12-06', '', 'Pending', '', '', 'First half']];
   assert.deepStrictEqual(firstHalfFromRows(rows, '2026-12-01', '2026-12-31'), [{ name: 'Sandeep', date: '2026-12-04' }]);
 });
+
+test('double tap: a "Missing" clock-in row with the same person, shop and clock-out is skipped', () => {
+  const csv = 'Clock in date,Clock in time,Clock out date,Clock out time,Employee,Store\n'
+    + '06/12/2026,10:44 AM,06/12/2026,9:13 PM,Sunil Gautam,Burmelin\n'
+    + '06/12/2026,Missing,06/12/2026,9:13 PM,Sunil Gautam,Burmelin\n'
+    + '06/12/2026,Missing,06/12/2026,9:11 PM,Sandeep,Burmelin\n'      // real forgot: kept
+    + '06/12/2026,Missing,06/12/2026,9:11 PM,Sandeep,Burmelin\n'      // same forgot row twice: one kept
+    + '06/12/2026,Missing,06/12/2026,9:13 PM,Kumar,Burmelin\n'        // other person, same time: kept
+    + '06/12/2026,10:00 AM,06/12/2026,2:00 PM,Aye,Burmelin\n'         // split shift, both kept
+    + '06/12/2026,3:00 PM,06/12/2026,2:00 PM,Aye,Burmelin\n';
+  const r = T.parseTimecards(csv);
+  assert.strictEqual(r.duplicates, 2);
+  assert.strictEqual(r.noClockIn, 2);
+  assert.deepStrictEqual(r.cards.filter((c) => c.employee === 'Sunil Gautam'), [
+    { employee: 'Sunil Gautam', store: 'Burmelin', inAt: '2026-12-06 10:44', outAt: '2026-12-06 21:13' },
+  ]);
+  assert.strictEqual(r.cards.filter((c) => c.employee === 'Sandeep').length, 1);
+  assert.strictEqual(r.cards.filter((c) => c.employee === 'Aye').length, 2);
+  assert.strictEqual(r.cards.filter((c) => c.employee === 'Kumar').length, 1);
+});
+
+test('double tap already saved in the sheet: report shows one line and no "forgot to clock in"', () => {
+  const cards = [
+    { day: '2026-12-06', employee: 'Sunil Gautam', shop: 'Bicasso 1', inAt: '2026-12-06 10:44', outAt: '2026-12-06 21:13' },
+    { day: '2026-12-06', employee: 'Sunil Gautam', shop: 'Bicasso 1', inAt: '', outAt: '2026-12-06 21:13' },
+    { day: '2026-12-06', employee: 'Sunil Gautam', shop: 'Bicasso 2', inAt: '', outAt: '2026-12-06 21:13' }, // other shop: kept
+  ];
+  const rep = T.build(cards, '2026-12-06', '2026-12-06');
+  const lines = rep.days[0].lines.filter((l) => l.employee === 'Sunil Gautam');
+  assert.deepStrictEqual(lines.map((l) => [l.shop, l.in, l.out]), [['Bicasso 2', '', '21:13'], ['Burmelin', '10:44', '21:13']].sort());
+  assert.strictEqual(rep.totals[0].noIn, 1);
+  const dupOnly = T.build(cards.slice(0, 2), '2026-12-06', '2026-12-06');
+  assert.strictEqual(dupOnly.totals[0].noIn, 0);
+  const m = dupOnly.lateMonths.flatMap((x) => x.people).find((p) => p.employee === 'Sunil Gautam');
+  assert.strictEqual(m ? m.noIn : 0, 0);
+});
