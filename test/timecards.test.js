@@ -82,10 +82,17 @@ test('the real Loyverse export layout: combined date-time, Open and Missing', ()
     + 'Staff B,Burmelin,10/11/2026 10:22,Missing,\n'
     + 'Staff B,Burmelin,08/11/2026 9:56,08/11/2026 20:58,11.02\n';
   const r = T.parseTimecards(csv);
-  assert.deepStrictEqual([r.cards.length, r.noClockIn, r.from, r.to], [4, 1, '2026-11-08', '2026-11-13']);
-  assert.deepStrictEqual(r.cards[0], { employee: 'Staff B', store: 'Burmelin', inAt: '2026-11-13 10:08', outAt: '' });
-  assert.strictEqual(r.cards[2].outAt, '');
-  assert.strictEqual(r.cards[3].inAt, '2026-11-08 09:56');
+  assert.deepStrictEqual([r.cards.length, r.noClockIn, r.from, r.to], [5, 1, '2026-11-04', '2026-11-13']);
+  assert.deepStrictEqual(r.cards[0], { employee: 'Staff A', store: 'Burmelin', inAt: '', outAt: '2026-11-04 21:17' });
+  assert.deepStrictEqual(r.cards[1], { employee: 'Staff B', store: 'Burmelin', inAt: '2026-11-13 10:08', outAt: 'Open' });
+  assert.strictEqual(r.cards[3].outAt, '');
+  assert.strictEqual(r.cards[4].inAt, '2026-11-08 09:56');
+  const saved = mergeRows([], r.from, r.to, r.cards, '2026-11-14');
+  assert.deepStrictEqual(saved.find((x) => x[3] === '2026-11-13 10:08').slice(3, 6), ['2026-11-13 10:08', 'Open', '']);
+  const rep = T.build(saved.slice(1).map((x) => ({ day: x[0], employee: x[1], shop: x[2], inAt: x[3], outAt: x[4] })), r.from, r.to);
+  const b13 = rep.days.find((d) => d.date === '2026-11-13').lines[0];
+  assert.deepStrictEqual([b13.shop, b13.out, b13.open], ['Burmelin', '', true]);
+  assert.strictEqual(rep.days.find((d) => d.date === '2026-11-10').lines[0].open, false);
   assert.strictEqual(shopFor('BICASSO 2 Terminal 21'), 'Bicasso 2');
   assert.strictEqual(shopFor('BICASSO 3 Nana'), 'Nana');
   assert.strictEqual(shopFor('Burmelin'), 'Bicasso 1');
@@ -104,4 +111,30 @@ test('leave this month: approved day off, sick (half), waiting requests, other m
     row('Mon', 'Day off', '2026-10-30', 'Approved'),
   ], '2026-11');
   assert.deepStrictEqual(out, [{ name: 'Aye', dayOff: 1, sick: 0.5, pending: 1, dates: { dayOff: [{ date: '2026-11-04', half: false, sick: false }], sick: [{ date: '2026-11-09', half: true, sick: true }], pending: [{ date: '2026-11-20', half: false, sick: false }] } }]);
+});
+
+test('clock-in "Missing" is kept (shown as Missing), clock-out "Missing" too; Bicasso 1 shows as Burmelin', () => {
+  const csv = 'Clock in date,Clock in time,Clock out date,Clock out time,Employee,Store\n'
+    + '06/12/2026,Missing,06/12/2026,9:11 PM,Sandeep,Burmelin\n'
+    + 'Missing,Missing,06/12/2026,11:40 PM,Kumar,Nana\n'
+    + '06/12/2026,10:02 AM,Missing,Missing,Aye,Burmelin\n';
+  const r = T.parseTimecards(csv);
+  assert.deepStrictEqual(r.cards, [
+    { employee: 'Sandeep', store: 'Burmelin', inAt: '', outAt: '2026-12-06 21:11' },
+    { employee: 'Kumar', store: 'Nana', inAt: '', outAt: '2026-12-06 23:40' },
+    { employee: 'Aye', store: 'Burmelin', inAt: '2026-12-06 10:02', outAt: '' },
+  ]);
+  assert.deepStrictEqual([r.from, r.to, r.noClockIn, r.skipped], ['2026-12-06', '2026-12-06', 2, 0]);
+
+  const saved = mergeRows([], '2026-12-06', '2026-12-06', r.cards, '2026-12-07');
+  const sandeep = saved.find((x) => x[1] === 'Sandeep');
+  assert.deepStrictEqual(sandeep.slice(0, 6), ['2026-12-06', 'Sandeep', 'Bicasso 1', '', '2026-12-06 21:11', '']);
+
+  const cards = saved.slice(1).map((x) => ({ day: x[0], employee: x[1], shop: x[2], inAt: x[3], outAt: x[4] }));
+  const rep = T.build(cards, '2026-12-06', '2026-12-06');
+  const s = rep.days[0].lines.find((l) => l.employee === 'Sandeep');
+  assert.deepStrictEqual([s.shop, s.in, s.out, s.hours, s.late], ['Burmelin', '', '21:11', null, 0]);
+  const a = rep.days[0].lines.find((l) => l.employee === 'Aye');
+  assert.deepStrictEqual([a.shop, a.in, a.out], ['Burmelin', '10:02', '']);
+  assert.strictEqual(rep.totals.find((p) => p.employee === 'Sandeep').noIn, 1);
 });

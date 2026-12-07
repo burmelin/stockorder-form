@@ -13,6 +13,8 @@
    A "day" runs 05:00 to 05:00, so a Nana clock-out after midnight belongs to the evening. */
 (function (root) {
   const SHOP_HOURS = { 'Bicasso 1': ['10:00', '21:30'], 'Bicasso 2': ['10:00', '21:30'], Nana: ['13:00', '24:00'] };
+  // shop names as the report shows them: Loyverse's "Burmelin" store is saved as Bicasso 1 (owner, 7 Dec 2026)
+  const SHOW_SHOP = { 'Bicasso 1': 'Burmelin' };
   const DAY_START_HOUR = 5;
   const GRACE_MIN = 10;   // up to 10 minutes after opening / before closing counts as on time
   const MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
@@ -149,9 +151,19 @@
       const employee = cell(r, col.employee);
       if (!employee || /^total/i.test(employee)) { skipped++; continue; }
       const inAt = stamp(cell(r, col.inDate) || cell(r, col.inTime), cell(r, col.inTime), dayFirst);
-      if (!inAt) { skipped++; if (/missing/i.test(cell(r, col.inTime))) noClockIn++; continue; }
-      let outAt = '';
       const outTimeCell = cell(r, col.outTime);
+      if (!inAt) {
+        // clock-in "Missing" (staff forgot): keep the timecard if it has a clock-out, so the
+        // report can show who forgot. Its date: the clock-out date, or else the clock-in date.
+        const t = readTime(outTimeCell);
+        const date = readDate(cell(r, col.outDate), dayFirst) || readDate(outTimeCell, dayFirst) || readDate(cell(r, col.inDate), dayFirst);
+        if (!t || !date) { skipped++; continue; }
+        noClockIn++;
+        cards.push({ employee, store: cell(r, col.store), inAt: '', outAt: `${t.plusDay ? addDays(date, 1) : date} ${pad(t.h)}:${pad(t.m)}` });
+        continue;
+      }
+      // "Open" = still clocked in when the file was exported; "Missing" (or empty) = forgot to clock out
+      let outAt = /^open$/i.test(outTimeCell) ? 'Open' : '';
       if (outTimeCell && readTime(outTimeCell)) {
         outAt = stamp(cell(r, col.outDate) || outTimeCell, outTimeCell, dayFirst);
         // no date of its own: same day as clock-in, or the next day if earlier than clock-in
@@ -163,7 +175,7 @@
       }
       cards.push({ employee, store: cell(r, col.store), inAt, outAt });
     }
-    const days = cards.map((c) => businessDay(c.inAt)).sort();
+    const days = cards.map((c) => businessDay(c.inAt || c.outAt)).sort();
     return { cards, from: days[0] || '', to: days[days.length - 1] || '', skipped, noClockIn, dayFirst };
   }
 
@@ -175,17 +187,21 @@
     const show = (st, day) => (st ? st.slice(11, 16) + (st.slice(0, 10) !== day ? ' (next day)' : '') : '');
     const byDay = new Map();
     const people = new Map();
-    for (const c of cards) {
-      const day = c.day || businessDay(c.inAt);
+    for (let c of cards) {
+      const open = c.outAt === 'Open';
+      c = open ? { ...c, outAt: '' } : c;
+      if (!c.inAt && !c.outAt) continue;
+      const day = c.day || businessDay(c.inAt || c.outAt);
       if ((from && day < from) || (to && day > to)) continue;
       const hours = SHOP_HOURS[c.shop];
-      const line = { employee: c.employee, shop: c.shop, in: show(c.inAt, day), out: show(c.outAt, day), hours: null, late: 0, early: 0, at: c.inAt };
-      if (hours) {
+      // in / out '' = "Missing" in Loyverse (forgot to clock in or out): no hours for that day
+      const line = { employee: c.employee, shop: SHOW_SHOP[c.shop] || c.shop, in: show(c.inAt, day), out: show(c.outAt, day), hours: null, late: 0, early: 0, open, at: c.inAt || c.outAt };
+      if (hours && c.inAt) {
         const late = dayMin(c.inAt) - toMin(hours[0]);
         if (late > GRACE_MIN) line.late = late;
       }
       if (c.outAt) {
-        line.hours = Math.round(((minutesOf(c.outAt) - minutesOf(c.inAt)) / 60) * 100) / 100;
+        if (c.inAt) line.hours = Math.round(((minutesOf(c.outAt) - minutesOf(c.inAt)) / 60) * 100) / 100;
         if (hours && businessDay(c.outAt) === day) {
           const early = toMin(hours[1]) - dayMin(c.outAt);
           if (early > GRACE_MIN) line.early = early;
@@ -193,8 +209,8 @@
       }
       if (!byDay.has(day)) byDay.set(day, []);
       byDay.get(day).push(line);
-      const p = people.get(c.employee) || { employee: c.employee, days: new Set(), hours: 0, late: 0, early: 0, open: 0 };
-      p.days.add(day); p.hours += line.hours || 0; if (line.late) p.late++; if (line.early) p.early++; if (!c.outAt) p.open++;
+      const p = people.get(c.employee) || { employee: c.employee, days: new Set(), hours: 0, late: 0, early: 0, open: 0, noIn: 0 };
+      p.days.add(day); p.hours += line.hours || 0; if (line.late) p.late++; if (line.early) p.early++; if (!c.outAt && !open) p.open++; if (!c.inAt) p.noIn++;
       people.set(c.employee, p);
     }
     const days = [...byDay].sort((a, b) => (a[0] < b[0] ? 1 : -1)).map(([date, lines]) => ({
@@ -202,11 +218,11 @@
       lines: lines.sort((a, b) => (a.shop < b.shop ? -1 : a.shop > b.shop ? 1 : a.at < b.at ? -1 : 1)).map(({ at, ...x }) => x),
     }));
     const totals = [...people.values()].sort((a, b) => a.employee.localeCompare(b.employee))
-      .map((p) => ({ employee: p.employee, days: p.days.size, hours: Math.round(p.hours * 100) / 100, late: p.late, early: p.early, open: p.open }));
+      .map((p) => ({ employee: p.employee, days: p.days.size, hours: Math.round(p.hours * 100) / 100, late: p.late, early: p.early, open: p.open, noIn: p.noIn }));
     return { from, to, days, totals };
   }
 
-  const api = { SHOP_HOURS, parseCsv, parseTimecards, businessDay, build };
+  const api = { SHOP_HOURS, SHOW_SHOP, parseCsv, parseTimecards, businessDay, build };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.Timecards = api;
 })(typeof window !== 'undefined' ? window : globalThis);
