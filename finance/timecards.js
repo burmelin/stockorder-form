@@ -129,6 +129,25 @@
     return { employee, store, inDate, inTime, outDate, outTime };
   }
 
+  // ---- double taps ----
+  // A clock-in "Missing" row with the same person, shop and clock-out as another row is a
+  // double tap on the Time clock, not a second shift: drop it. Rows that both have a real
+  // clock-in are kept (could be a split shift). Works on parsed cards (store) and saved ones (shop).
+  function dropDuplicates(cards) {
+    const key = (c) => [c.employee, c.shop || c.store || '', c.outAt].join('|');
+    const real = (c) => c.outAt && c.outAt !== 'Open';
+    const withIn = new Set(cards.filter((c) => c.inAt && real(c)).map(key));
+    const seen = new Set();
+    const kept = cards.filter((c) => {
+      if (c.inAt || !real(c)) return true;
+      const k = key(c);
+      if (withIn.has(k) || seen.has(k)) return false;
+      seen.add(k);
+      return true;
+    });
+    return { cards: kept, dropped: cards.length - kept.length };
+  }
+
   // -> { cards: [{ employee, store, inAt, outAt }], from, to, skipped, dayFirst, error? }
   function parseTimecards(text) {
     const rows = parseCsv(text);
@@ -182,8 +201,9 @@
       }
       cards.push({ employee, store: cell(r, col.store), inAt, outAt });
     }
-    const days = cards.map((c) => businessDay(c.inAt || c.outAt)).sort();
-    return { cards, from: days[0] || '', to: days[days.length - 1] || '', skipped, noClockIn, dayFirst };
+    const dd = dropDuplicates(cards);
+    const days = dd.cards.map((c) => businessDay(c.inAt || c.outAt)).sort();
+    return { cards: dd.cards, from: days[0] || '', to: days[days.length - 1] || '', skipped, noClockIn: dd.cards.filter((c) => !c.inAt).length, duplicates: dd.dropped, dayFirst };
   }
 
   // ---- Burmelin late days ----
@@ -240,6 +260,7 @@
   // cards: [{ day, employee, shop, inAt, outAt }] as saved -> days and per-person totals
   // opts.firstHalf: approved first-half leave, for the Burmelin late rule
   function build(cards, from, to, opts) {
+    cards = dropDuplicates(cards).cards; // weeks saved before this check may still hold double taps
     const lateInfo = lateDays(cards, to, opts && opts.firstHalf);
     const toMin = (t) => { const [h, m] = t.split(':').map(Number); return h * 60 + m; };
     const dayMin = (st) => { const h = +st.slice(11, 13), m = +st.slice(14, 16); return (h < DAY_START_HOUR ? h + 24 : h) * 60 + m; };
@@ -286,7 +307,7 @@
     return { from, to, days, totals, lateMonths };
   }
 
-  const api = { SHOP_HOURS, SHOW_SHOP, LATE_RULE, lateDays, parseCsv, parseTimecards, businessDay, build };
+  const api = { SHOP_HOURS, SHOW_SHOP, LATE_RULE, dropDuplicates, lateDays, parseCsv, parseTimecards, businessDay, build };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.Timecards = api;
 })(typeof window !== 'undefined' ? window : globalThis);

@@ -2029,7 +2029,7 @@ async function uploadClockFile(file) {
     const data = await resp.json();
     if (!resp.ok) throw new Error(data.error || 'Server error');
     status.className = 'clock-status good';
-    status.textContent = `Saved ${data.saved} timecards, ${shortDate(parsed.from)} – ${shortDate(parsed.to)}.${parsed.noClockIn ? ` ${parsed.noClockIn} with clock-in "Missing": shown as Missing in the report.` : ''}`;
+    status.textContent = `Saved ${data.saved} timecards, ${shortDate(parsed.from)} – ${shortDate(parsed.to)}.${parsed.noClockIn ? ` ${parsed.noClockIn} with clock-in "Missing": shown as Missing in the report.` : ''}${parsed.duplicates ? ` ${parsed.duplicates} double tap${parsed.duplicates > 1 ? 's' : ''} skipped (same person and clock-out twice).` : ''}`;
     $('clockFrom').value = parsed.from; $('clockTo').value = parsed.to;
     document.querySelectorAll('#clockQuick .chip').forEach((c) => c.classList.remove('on'));
     await loadClock();
