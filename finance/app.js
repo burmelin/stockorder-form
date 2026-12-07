@@ -1950,7 +1950,10 @@ function clockHtml(r) {
   const period = one ? longDate(r.from, true) : `${longDate(r.from, true)} – ${longDate(r.to, true)}`;
   const [my, mm] = (r.month || r.to.slice(0, 7)).split('-').map(Number);
   const monthName = `${MONTH_NAMES[mm - 1]} ${my}`;
-  const out = (l) => (l.out ? esc(l.out) : '<span class="st-flag open">no clock-out</span>');
+  // empty = "Missing" in Loyverse: the person forgot to clock in or out
+  const missing = '<span class="st-flag open">Missing</span>';
+  const out = (l) => (l.out ? esc(l.out) : l.open ? '<span class="st-flag open">still clocked in</span>' : missing);
+  const inn = (l) => (l.in ? esc(l.in) : missing);
 
   const empty = `<p class="st-none">No timecards in these dates.${r.lastDay && r.lastDay < r.from ? ` Timecards are saved up to ${longDate(r.lastDay)}: upload a newer export.` : r.lastDay ? '' : ' Upload the Loyverse timecards file first.'}</p>`;
 
@@ -1971,7 +1974,7 @@ function clockHtml(r) {
     <table class="st-list st-clock">
       <thead><tr><th>Name</th><th>Shop</th><th>In</th><th>Out</th><th class="num">Hours</th></tr></thead>
       <tbody>${r.days.slice().reverse().map((d) => `<tr class="sect"><td colspan="5">${longDate(d.date, true)}</td></tr>`
-        + d.lines.map((l) => `<tr><td><b>${esc(l.employee)}</b></td><td class="nowrap">${esc(l.shop || '')}</td><td class="nowrap">${esc(l.in)}</td>
+        + d.lines.map((l) => `<tr><td><b>${esc(l.employee)}</b></td><td class="nowrap">${esc(l.shop || '')}</td><td class="nowrap">${inn(l)}</td>
           <td class="nowrap">${out(l)}</td><td class="num">${l.hours == null ? '' : clockHours(l.hours)}</td></tr>`).join('')).join('')}</tbody>
     </table>` : '';
 
@@ -1996,7 +1999,7 @@ async function uploadClockFile(file) {
     const data = await resp.json();
     if (!resp.ok) throw new Error(data.error || 'Server error');
     status.className = 'clock-status good';
-    status.textContent = `Saved ${data.saved} timecards, ${shortDate(parsed.from)} – ${shortDate(parsed.to)}.${parsed.noClockIn ? ` ${parsed.noClockIn} left out: clock-in "Missing" in Loyverse (fix it in Back Office and upload again).` : ''}`;
+    status.textContent = `Saved ${data.saved} timecards, ${shortDate(parsed.from)} – ${shortDate(parsed.to)}.${parsed.noClockIn ? ` ${parsed.noClockIn} with clock-in "Missing": shown as Missing in the report.` : ''}`;
     $('clockFrom').value = parsed.from; $('clockTo').value = parsed.to;
     document.querySelectorAll('#clockQuick .chip').forEach((c) => c.classList.remove('on'));
     await loadClock();

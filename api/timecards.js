@@ -34,7 +34,7 @@ function shopFor(store) {
   return SHOPS.find((sh) => norm(sh) === norm(s)) || SHOPS.find((sh) => norm(s).includes(norm(sh))) || s;
 }
 const hoursOf = (a, b) => {
-  if (!b) return '';
+  if (!a || !STAMP.test(b || '')) return '';
   const m = (st) => Date.parse(st.replace(' ', 'T') + ':00Z') / 60000;
   return Math.round(((m(b) - m(a)) / 60) * 100) / 100;
 };
@@ -42,14 +42,14 @@ const hoursOf = (a, b) => {
 // Keeps the saved rows outside from..to and adds the new cards; header first, sorted by day
 function mergeRows(values, from, to, cards, uploaded) {
   const keep = (values || []).slice(1).filter((r) => r[0] && (String(r[0]) < from || String(r[0]) > to));
-  const add = cards.map((c) => [businessDay(c.inAt), c.employee, shopFor(c.store), c.inAt, c.outAt || '', hoursOf(c.inAt, c.outAt), c.store || '', uploaded]);
-  const rows = keep.concat(add).sort((a, b) => (String(a[0]) + String(a[3]) < String(b[0]) + String(b[3]) ? -1 : 1));
+  const add = cards.map((c) => [businessDay(c.inAt || c.outAt), c.employee, shopFor(c.store), c.inAt, c.outAt || '', hoursOf(c.inAt, c.outAt), c.store || '', uploaded]);
+  const rows = keep.concat(add).sort((a, b) => (String(a[0]) + String(a[3] || a[4]) < String(b[0]) + String(b[3] || b[4]) ? -1 : 1));
   return [HEADERS].concat(rows);
 }
 
 function rowsToCards(values, from, to) {
-  return (values || []).slice(1).filter((r) => r[0] && r[3] && (!from || r[0] >= from) && (!to || r[0] <= to))
-    .map((r) => ({ day: String(r[0]), employee: String(r[1] || ''), shop: String(r[2] || ''), inAt: String(r[3]), outAt: String(r[4] || '') }));
+  return (values || []).slice(1).filter((r) => r[0] && (r[3] || r[4]) && (!from || r[0] >= from) && (!to || r[0] <= to))
+    .map((r) => ({ day: String(r[0]), employee: String(r[1] || ''), shop: String(r[2] || ''), inAt: String(r[3] || ''), outAt: String(r[4] || '') }));
 }
 
 // The month's leave per person from the Stock sheet's Leave tab (staff app requests):
@@ -92,9 +92,10 @@ async function save(req, res) {
   const b = req.body || {};
   const from = String(b.from || ''), to = String(b.to || '');
   if (!DAY.test(from) || !DAY.test(to) || from > to) return res.status(400).json({ error: 'The file has no usable dates' });
-  const cards = (Array.isArray(b.cards) ? b.cards : []).filter((c) => c && String(c.employee || '').trim() && STAMP.test(c.inAt) && (!c.outAt || STAMP.test(c.outAt)))
-    .map((c) => ({ employee: String(c.employee).trim().slice(0, 100), store: String(c.store || '').trim().slice(0, 100), inAt: c.inAt, outAt: c.outAt || '' }))
-    .filter((c) => { const d = businessDay(c.inAt); return d >= from && d <= to; });
+  // a timecard needs a clock-in or a clock-out; the other may be "Missing" (saved empty)
+  const cards = (Array.isArray(b.cards) ? b.cards : []).filter((c) => c && String(c.employee || '').trim() && (!c.inAt || STAMP.test(c.inAt)) && (!c.outAt || STAMP.test(c.outAt) || (c.outAt === 'Open' && c.inAt)) && (c.inAt || c.outAt))
+    .map((c) => ({ employee: String(c.employee).trim().slice(0, 100), store: String(c.store || '').trim().slice(0, 100), inAt: c.inAt || '', outAt: c.outAt || '' }))
+    .filter((c) => { const d = businessDay(c.inAt || c.outAt); return d >= from && d <= to; });
   if (!cards.length) return res.status(400).json({ error: 'No timecards to save' });
   if (cards.length > MAX_CARDS) return res.status(400).json({ error: `Too many timecards in one file (most ${MAX_CARDS})` });
   const uploaded = localDate(Date.now());
@@ -128,6 +129,7 @@ function mockCards(from, to) {
       { day: d, employee: 'Mon', shop: 'Bicasso 1', inAt: `${d} 10:25`, outAt: `${d} 21:31` },
       { day: d, employee: 'Pyone Cho', shop: 'Bicasso 1', inAt: `${d} 13:00`, outAt: `${d} 21:00` },
       { day: d, employee: 'Sub Kumar', shop: 'Nana', inAt: `${d} 12:58`, outAt: `${next} 00:05` },
+      { day: d, employee: 'Sandeep', shop: 'Bicasso 1', inAt: '', outAt: `${d} 21:11` },
     );
     if (out.length > 200) break;
   }
