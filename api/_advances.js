@@ -12,8 +12,9 @@
 // up to what they owe. That starts with December 2026 pay (CUTS_FROM): November's commission was
 // still paid out separately, so its salary pay-outs are lower without being an advance cut.
 //
-// Salary pay-outs on the 1st to the 5th of a month are last month's pay (payday is at the end of
-// the month and sometimes runs a day or two over), later ones count for their own month.
+// Salary pay-outs on the 1st to the 10th of a month are last month's pay (payday is at the end of
+// the month and sometimes runs several days over, e.g. Sunil's November pay on 6 Dec 2026),
+// later ones count for their own month.
 //
 // Saved in the finance sheet:
 //   "Staff Salary"        Name | Monthly salary
@@ -36,11 +37,11 @@ const advanceKey = (r) => [r.date, r.shop, r.notes || ''].join('|');
 // the app. Older advances still owed are added by hand ("Advance Opening"). Empty = everything.
 const ADVANCES_FROM = '2026-11-01';
 const CUTS_FROM = '2026-12';
-const PAYDAY_DAYS = 5;
+const PAYDAY_DAYS = 10;
 
 const isAdvance = (r) => r.category === 'Salary' && /advance/i.test(r.notes || '');
 const isSalary = (r) => r.category === 'Salary' && !/advance/i.test(r.notes || '') && /salar/i.test(r.notes || '');
-// Which month's pay a salary pay-out is: the 1st to the 5th still belong to last month
+// Which month's pay a salary pay-out is: the 1st to the 10th still belong to last month
 function salaryMonth(date) {
   const [y, m, d] = date.split('-').map(Number);
   if (d > PAYDAY_DAYS) return date.slice(0, 7);

@@ -1696,7 +1696,7 @@ function renderPayday() {
   const tookAll = now.filter((p) => p.took).length;
   $('payStatus').textContent = ADV.monthOver
     ? `${monthLabel(ADV.month)} is over. ${tookAll} of ${now.length} took their salary.`
-    : `${ADV.month === thisMonth() ? 'This month is still running: commission can still go up. ' : ''}Salary pay-outs on the 1st to the 5th of next month count for this month.`;
+    : `${ADV.month === thisMonth() ? 'This month is still running: commission can still go up. ' : ''}Salary pay-outs on the 1st to the 10th of next month count for this month.`;
 }
 $('payWho').addEventListener('change', pickOwner);
 

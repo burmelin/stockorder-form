@@ -91,14 +91,16 @@ test('advances: a name that could be two people waits for the owner to pick', ()
   assert.ok(k.items.some((i) => i.earlier && i.amount === 1000));
 });
 
-test('salary: pay-outs on the 1st to the 5th count for last month', () => {
+test('salary: pay-outs on the 1st to the 10th count for last month', () => {
   const { salaryMonth, monthOver } = require('../api/_advances');
   assert.equal(salaryMonth('2026-12-01'), '2026-11');
   assert.equal(salaryMonth('2026-01-05'), '2025-12');
+  assert.equal(salaryMonth('2026-12-06'), '2026-11'); // Sunil's November pay, taken 6 Dec
+  assert.equal(salaryMonth('2026-12-10'), '2026-11');
   assert.equal(salaryMonth('2026-11-29'), '2026-11');
-  assert.equal(salaryMonth('2026-12-06'), '2026-12');
-  assert.equal(monthOver('2026-11', '2026-12-05'), false);
-  assert.equal(monthOver('2026-11', '2026-12-06'), true);
+  assert.equal(salaryMonth('2026-12-11'), '2026-12');
+  assert.equal(monthOver('2026-11', '2026-12-10'), false);
+  assert.equal(monthOver('2026-11', '2026-12-11'), true);
   assert.equal(monthOver('2026-12', ''), false);
 });
 
@@ -109,7 +111,7 @@ test('salary: "Name Salary" pay-outs are what they took; unclear ones wait for a
     adv(1, '2026-12-10', 'Kumar advance · 21:01', 5000),
     adv(2, '2026-12-29', 'Kumar salary · 20:41', 12000),
     adv(3, '2027-01-02', 'Kumar Giri Salary', 3000),           // still December pay
-    adv(4, '2027-01-08', 'Kumar salary', 9999),                // January pay: not counted
+    adv(4, '2027-01-12', 'Kumar salary', 9999),                // January pay: not counted
     adv(5, '2026-12-30', 'Sunil salary · 21:16', 16000),       // two Sunils
     adv(6, '2026-12-30', 'Sonu Salary', 22000, { shop: 'Palladium' }),
     adv(7, '2026-12-30', 'Commission 2 person', 900, { category: 'Commission' }),
@@ -142,11 +144,11 @@ test('payback: taking less salary while owing an advance pays it back once the m
   // December still running: nothing counted yet
   const decRunning = advancesFor(rows, names, salaries, [], '2026-12', '2026-11-01', { commissions, today: '2027-01-03' });
   assert.deepEqual(['owes', 'took', 'cut'].map((f) => decRunning.staff[0][f]), [10000, 15000, 0]);
-  const dec = advancesFor(rows, names, salaries, [], '2026-12', '2026-11-01', { commissions, today: '2027-01-06' });
+  const dec = advancesFor(rows, names, salaries, [], '2026-12', '2026-11-01', { commissions, today: '2027-01-11' });
   assert.deepEqual(['owes', 'took', 'cut', 'owesAfter'].map((f) => dec.staff[0][f]), [10000, 15000, 4000, 6000]);
   assert.deepEqual([dec.staff[1].took, dec.staff[1].cut], [15000, 0]);
   // January: December's 4000 is already off; 8000 less but only 6000 owed
-  const jan = advancesFor(rows, names, salaries, [], '2027-01', '2026-11-01', { commissions, today: '2027-02-10' });
+  const jan = advancesFor(rows, names, salaries, [], '2027-01', '2026-11-01', { commissions, today: '2027-02-11' });
   assert.deepEqual(['earlierCuts', 'owes', 'cut', 'owesAfter'].map((f) => jan.staff[0][f]), [4000, 6000, 6000, 0]);
 });
 
