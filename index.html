@@ -408,6 +408,15 @@ tbody tr:last-child td{border-bottom:none}
 .rc-chip{background:#fff;border:1.5px solid var(--line);border-radius:999px;padding:9px 14px;font-weight:700;font-size:.85rem;color:#4A4844;cursor:pointer}
 .rc-chip.on{background:var(--blue);border-color:var(--blue);color:#fff}
 .rc-note{width:100%;box-sizing:border-box;border:1px solid var(--line);border-radius:10px;padding:11px;font-size:.92rem;background:#fff}
+.ad-row{display:flex;gap:8px}
+.ad-row .rc-note{flex:1}
+.ad-add{background:var(--blue)!important;color:#fff!important;border:none!important;border-radius:10px!important;padding:0 18px!important;min-height:46px;align-self:stretch;width:auto!important;margin:0!important;flex:0 0 auto;font-weight:700;font-size:.92rem;cursor:pointer}
+.ad-info{font-size:.84rem;color:#111118;background:#fff;border:1px solid var(--line);border-radius:10px;padding:10px 12px;margin-top:8px;line-height:1.4}
+.ad-picked{margin-top:8px}
+.ad-picked .rc-chip.on::after{content:'  ✕';font-weight:400}
+.rc-cell.ad-have{opacity:.5}
+.rc-cell.ad-have input{background:#F4F2EE}
+.ad-open{display:block;width:100%;background:#fff;border:1.5px dashed var(--blue);color:var(--blue);border-radius:10px;padding:12px;font-weight:700;font-size:.92rem;cursor:pointer;margin:0 0 12px}
 .rc-bar{position:fixed;left:0;right:0;bottom:0;background:#fff;border-top:1px solid var(--line);padding:12px 16px calc(12px + env(safe-area-inset-bottom));z-index:9001}
 .rc-bar-in{max-width:560px;margin:0 auto;display:flex;gap:10px}
 .rc-bar button{flex:1;padding:14px;border-radius:9px;font-weight:700;font-size:.98rem;cursor:pointer;border:1.5px solid var(--blue)}
@@ -1293,9 +1302,9 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') {
   var GET_ACTIONS = { getBusinessName:1 };
   // Only reads and repeat-safe writes may be auto-retried; a retried write could apply twice
   // Writes get longer before giving up: a false 'connection error' while the server is still working leads to re-taps
-  var WRITES = { ownerSaveStaff:1, ownerDeleteStaff:1, leaveSignIn:1, leaveRequest:1, leaveCancel:1, ownerDecideLeave:1, ownerAddLeave:1, ownerEditLeave:1, ownerRemoveLeave:1, submitOrder:1, sendInvoice:1, deleteOrder:1, editOrderItems:1, markDone:1, palladiumSell:1, palladiumRecount:1, generateMasterSheet:1 };
-  var RETRY_OK = { transferList:1, verifyOwner:1, leaveStaffList:1, leaveMine:1, ownerLeave:1, getInventory:1, getAllRetailStock:1, getStockHistory:1, getSalesReport:1, palladiumCounters:1, palladiumRecount:1, getOrders:1, getStoreStock:1, getStoreBundle:1, verifyRetailStore:1, getSalesToday:1, palladiumSell:1, markDone:1, submitOrder:1 };
-  var POST_ARGS = { transferList:[], ownerSaveStaff:['staff'], ownerDeleteStaff:['id'], verifyOwner:['password'], leaveStaffList:[], leaveSignIn:['staffId','pin'], leaveMine:['staffToken'], leaveRequest:['staffToken','type','dates','reason','half'], leaveCancel:['staffToken','requestId'], ownerLeave:[], ownerDecideLeave:['requestId','decision','note'], ownerAddLeave:['staffId','type','dates','reason','half'], ownerEditLeave:['requestId','staffId','type','dates','reason','half'], ownerRemoveLeave:['requestId'], getInventory:[], getAllRetailStock:[], getStockHistory:['store','productId'], getSalesReport:['days'], getOrders:['password'], submitOrder:['order'], sendInvoice:['orderId','password'], deleteOrder:['orderId','password'], editOrderItems:['orderId','newItems','password'], markDone:['orderId','password'], verifyRetailStore:['storeName','password','withData'], getStoreBundle:['storeName'], getStoreStock:['storeName'], palladiumSell:['items','saleId'], palladiumCounters:[], palladiumRecount:['lines','reason','note','countedBy','recountId'], getSalesToday:['storeName'], generateMasterSheet:['password','targets','retail'] };
+  var WRITES = { ownerSaveStaff:1, ownerDeleteStaff:1, leaveSignIn:1, leaveRequest:1, leaveCancel:1, ownerDecideLeave:1, ownerAddLeave:1, ownerEditLeave:1, ownerRemoveLeave:1, submitOrder:1, sendInvoice:1, deleteOrder:1, editOrderItems:1, markDone:1, palladiumSell:1, palladiumRecount:1, palladiumAddItem:1, generateMasterSheet:1 };
+  var RETRY_OK = { transferList:1, verifyOwner:1, leaveStaffList:1, leaveMine:1, ownerLeave:1, getInventory:1, getAllRetailStock:1, getStockHistory:1, getSalesReport:1, palladiumCounters:1, palladiumRecount:1, palladiumAddItem:1, getOrders:1, getStoreStock:1, getStoreBundle:1, verifyRetailStore:1, getSalesToday:1, palladiumSell:1, markDone:1, submitOrder:1 };
+  var POST_ARGS = { transferList:[], ownerSaveStaff:['staff'], ownerDeleteStaff:['id'], verifyOwner:['password'], leaveStaffList:[], leaveSignIn:['staffId','pin'], leaveMine:['staffToken'], leaveRequest:['staffToken','type','dates','reason','half'], leaveCancel:['staffToken','requestId'], ownerLeave:[], ownerDecideLeave:['requestId','decision','note'], ownerAddLeave:['staffId','type','dates','reason','half'], ownerEditLeave:['requestId','staffId','type','dates','reason','half'], ownerRemoveLeave:['requestId'], getInventory:[], getAllRetailStock:[], getStockHistory:['store','productId'], getSalesReport:['days'], getOrders:['password'], submitOrder:['order'], sendInvoice:['orderId','password'], deleteOrder:['orderId','password'], editOrderItems:['orderId','newItems','password'], markDone:['orderId','password'], verifyRetailStore:['storeName','password','withData'], getStoreBundle:['storeName'], getStoreStock:['storeName'], palladiumSell:['items','saleId'], palladiumCounters:[], palladiumRecount:['lines','reason','note','countedBy','recountId'], palladiumAddItem:['pid','name','lines','note','countedBy','addId'], getSalesToday:['storeName'], generateMasterSheet:['password','targets','retail'] };
   function makeRunner(){ var onOk=null,onErr=null; var runner={ withSuccessHandler:function(cb){onOk=cb;return runner;}, withFailureHandler:function(cb){onErr=cb;return runner;} }; function attach(name){ runner[name]=function(){ var args=arguments; function attempt(tries){ var ctrl=new AbortController(); var tid=setTimeout(function(){ctrl.abort();},WRITES[name]?45000:20000); var req; if(GET_ACTIONS[name]){ req=fetch(API_URL+'?action='+encodeURIComponent(name),{signal:ctrl.signal}); }else{ var payload={action:name}; (POST_ARGS[name]||[]).forEach(function(k,i){payload[k]=args[i];}); if(typeof SESSION_STORE!=='undefined'&&SESSION_STORE){ if(SESSION_STORE.token){ payload.token=SESSION_STORE.token; } else { payload.auth=SESSION_STORE.pass; payload.authStore=SESSION_STORE.name; } } req=fetch(API_URL,{method:'POST',body:JSON.stringify(payload),signal:ctrl.signal}); } req.then(function(r){clearTimeout(tid);if(!r.ok)throw new Error('HTTP '+r.status);return r.json();}).then(function(res){ if(res&&res._token&&typeof SESSION_STORE!=='undefined'&&SESSION_STORE){ keepToken(res._token); } if(res&&res.needLogin&&typeof SESSION_STORE!=='undefined'&&SESSION_STORE){ showToast('Your login has expired — please log in again'); appLogout(); return; } if(onOk)onOk(res);}).catch(function(err){ clearTimeout(tid); if(tries>0){ setTimeout(function(){attempt(tries-1);},1500); }else{ if(onErr)onErr(err); } }); } attempt((GET_ACTIONS[name]||RETRY_OK[name])?1:0); }; } Object.keys(GET_ACTIONS).forEach(attach); Object.keys(POST_ARGS).forEach(attach); return runner; }
   window.google=window.google||{}; window.google.script=window.google.script||{}; Object.defineProperty(window.google.script,'run',{get:makeRunner});
 })();
@@ -1539,7 +1548,7 @@ function appLogout() {
   document.getElementById('screen-leave').classList.remove('active');
   document.getElementById('screen-help').classList.remove('active');
   document.getElementById('screen-owner').classList.remove('active');
-  OWNER_DATA = null; LEAVE_ME = null; OWNER_TAB = 'leave'; OWNER_EDIT = null; STOCK_DATA = null; rcClose(true);
+  OWNER_DATA = null; LEAVE_ME = null; OWNER_TAB = 'leave'; OWNER_EDIT = null; STOCK_DATA = null; rcClose(true); AD = null;
   cacheClear();
   INVENTORY_LOADED = false;
   SESSION_STORE    = null;
@@ -3509,7 +3518,7 @@ function ownerTabsHtml(pending) {
 // Owner's Palladium stock: the same list as the Palladium login's Stock tab, with ✏️ Recount
 function ownerStockRender(tabs) {
   var body = document.getElementById('owner-body');
-  var head = tabs + '<div class="lv-hint" style="margin:0 0 10px">Open a product and tap ✏️ Recount to change its numbers. Every change is saved in its 🕘 History.</div>';
+  var head = tabs + '<div class="lv-hint" style="margin:0 0 10px">Open a product and tap ✏️ Recount to change its numbers. Something not in the list yet? Tap ➕ Add. Every change is saved in its 🕘 History.</div>';
   if (!STOCK_DATA) {
     body.innerHTML = head + loaderHtml('stock', 'Loading Palladium stock…');
     google.script.run.withSuccessHandler(function(r) {
@@ -3522,6 +3531,7 @@ function ownerStockRender(tabs) {
     return;
   }
   body.innerHTML = head
+    + '<button class="ad-open" onclick="adOpen(\'owner\')">➕ Add a new item, colour or size</button>'
     + '<input type="text" id="pal-ss" class="rs-search" placeholder="Search ID or full code…" autocomplete="off" autocapitalize="characters" oninput="palStockFilter(this.value)">'
     + '<div id="pal-stock-body">' + palStockHtml('') + '</div>';
 }
@@ -4147,6 +4157,7 @@ function palRenderStockCats(){
   if(!STOCK_DATA) return;
   document.getElementById('stores-content').innerHTML=
     '<div style="font-size:.78rem;font-weight:700;color:#6D6A65;text-transform:uppercase;letter-spacing:.2em;margin-bottom:10px">Palladium Stock</div>'
+    +'<button class="ad-open" onclick="adOpen()">➕ Add a new item, colour or size</button>'
     +'<input type="text" id="pal-ss" class="rs-search" placeholder="Search ID or full code (e.g. T8028848)…" autocomplete="off" autocapitalize="characters" oninput="palStockFilter(this.value)">'
     +'<div id="pal-stock-body">'+palStockHtml('')+'</div>';
 }
@@ -4303,6 +4314,222 @@ function rcSave(btn) {
       var m = document.getElementById('rc-msg'); if (m) { m.textContent = '⚠ Connection problem. Nothing is lost — tap Save again.'; m.style.display = 'block'; }
     })
     .palladiumRecount(ch, RC.reason, RC.note.trim(), RC.by, RC.id);
+}
+
+// ── PALLADIUM: ADD A NEW ITEM, COLOUR OR SIZE ─────────────────────
+// For pieces in the warehouse that the list doesn't have yet. Type the code; a new code also needs
+// a name. Add colours and sizes (tap a size set, or type one), type the pieces, pick who counted,
+// check, save. Sizes already in the list can't be added again (they are changed with ✏️ Recount).
+var AD = null;
+var AD_SETS = [['Shirt 48–66', ['48','50','52','54','56','58','60','62','64','66']], ['M–4XL', ['M','L','XL','2XL','3XL','4XL']], ['Pant 29–46', ['29','30','31','32','33','34','36','38','40','42','44','46']]];
+function adEsc(s) { return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;'); }
+function adAttr(s) { return adEsc(palEsc(s)); }
+function adOpen(from) {
+  if (!STOCK_DATA || !STOCK_DATA.inventory) { showToast('Stock not loaded yet — try again'); return; }
+  AD = { from: from || 'pal', pid: '', name: '', cols: [], sizes: [], qty: {}, by: '', note: '', step: 'form',
+         id: 'AD-' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6) };
+  document.getElementById('rc-overlay').classList.add('open');
+  document.body.style.overflow = 'hidden';
+  adRender();
+  if (!RC_COUNTERS) google.script.run.withSuccessHandler(function(r) {
+    if (r && r.success) { RC_COUNTERS = r.names || []; if (AD && AD.step === 'form') adRenderWho(); }
+  }).palladiumCounters();
+}
+function adClose(force) {
+  if (!force && AD && (AD.pid || AD.cols.length) && !window.confirm('Close without saving? What you typed will be lost.')) return;
+  AD = null;
+  document.getElementById('rc-overlay').classList.remove('open');
+  document.body.style.overflow = '';
+}
+// The product already in the list with this code (any case), or null
+function adExisting() {
+  if (!AD.pid) return null;
+  var inv = STOCK_DATA.inventory, want = AD.pid.toUpperCase();
+  for (var k in inv) if (k.toUpperCase() === want) return k;
+  return null;
+}
+function adCategoryOf(pid) {
+  var g = (STOCK_DATA.groups || []).filter(function(x) { return x.products.indexOf(pid) > -1; })[0];
+  return g ? g.label : '';
+}
+function adHave(col, sz) {
+  var pid = adExisting(); if (!pid) return false;
+  var inv = STOCK_DATA.inventory[pid];
+  for (var ck in inv) if (ck.replace(/^Color\s*/i, '').toLowerCase() === col.toLowerCase() && inv[ck][sz] !== undefined) return true;
+  return false;
+}
+function adKey(col, sz) { return col + '|' + sz; }
+function adLines() {
+  var out = [];
+  AD.cols.forEach(function(c) { AD.sizes.forEach(function(sz) {
+    if (!adHave(c, sz)) out.push({ col: c, sz: sz, qty: AD.qty[adKey(c, sz)] || 0 });
+  }); });
+  return out;
+}
+function adRender(msg) {
+  AD.step = 'form';
+  var html = '<div class="rc-top"><h2>Add to Palladium</h2><button class="rc-x" onclick="adClose()">✕ Close</button></div>'
+    + '<p class="rc-help">For pieces that are in the warehouse but not in the list yet. You will check everything before it is saved.</p>'
+    + '<div class="rc-msg" id="rc-msg"' + (msg ? ' style="display:block"' : '') + '>' + (msg ? adEsc(msg) : '') + '</div>'
+    + '<div class="rc-sec" style="margin-top:4px">Product code</div>'
+    + '<input class="rc-note" id="ad-pid" maxlength="20" autocapitalize="characters" autocomplete="off" placeholder="e.g. T9027C" value="' + adEsc(AD.pid) + '" oninput="adSetPid(this.value)">'
+    + '<div id="ad-info"></div>'
+    + '<div class="rc-sec">Colours</div>'
+    + '<div class="ad-row"><input class="rc-note" id="ad-col" maxlength="20" autocomplete="off" placeholder="e.g. White or 24" onkeydown="if(event.key===\'Enter\')adAddCol()"><button class="ad-add" onclick="adAddCol()">Add</button></div>'
+    + '<div class="rc-chips ad-picked" id="ad-cols"></div>'
+    + '<div class="rc-sec">Sizes</div>'
+    + '<div class="rc-chips" id="ad-sets"></div>'
+    + '<div class="ad-row" style="margin-top:8px"><input class="rc-note" id="ad-sz" maxlength="20" autocomplete="off" autocapitalize="characters" placeholder="or type one size" onkeydown="if(event.key===\'Enter\')adAddSize()"><button class="ad-add" onclick="adAddSize()">Add</button></div>'
+    + '<div class="rc-chips ad-picked" id="ad-sizes"></div>'
+    + '<div id="ad-grid"></div>'
+    + '<div class="rc-sec">Who counted?</div><div class="rc-chips" id="rc-who"></div>'
+    + '<div class="rc-sec">Note (optional)</div><input class="rc-note" id="ad-note" maxlength="120" placeholder="e.g. found in box 12" value="' + adEsc(AD.note) + '" oninput="AD.note=this.value">';
+  document.getElementById('rc-body').innerHTML = html;
+  adRenderInfo(); adRenderPicked(); adRenderWho(); adRenderBar();
+  document.getElementById('rc-overlay').scrollTop = 0;
+}
+function adSetPid(v) {
+  AD.pid = String(v || '').replace(/\s+/g, '').toUpperCase().slice(0, 20);
+  adRenderInfo(); adRenderPicked(); adRenderBar();
+}
+function adRenderInfo() {
+  var el = document.getElementById('ad-info'); if (!el) return;
+  var pid = adExisting();
+  if (!AD.pid) { el.innerHTML = ''; return; }
+  if (pid) {
+    var cols = Object.keys(STOCK_DATA.inventory[pid]).sort(colorNumSort).map(function(ck) { return ck.replace(/^Color\s*/i, ''); });
+    el.innerHTML = '<div class="ad-info"><b>' + adEsc(pid) + '</b> is already in the list as <b>' + adEsc(adCategoryOf(pid)) + '</b>, colours ' + adEsc(cols.join(', '))
+      + '. Add only new colours or sizes here. To change numbers that are already there, use ✏️ Recount.</div>';
+    return;
+  }
+  var cats = (STOCK_DATA.groups || []).map(function(g) { return g.label; }).filter(function(c, i, a) { return c && a.indexOf(c) === i; });
+  el.innerHTML = '<div class="ad-info"><b>' + adEsc(AD.pid) + '</b> is a new code. What is it called?</div>'
+    + '<input class="rc-note" style="margin-top:8px" id="ad-name" maxlength="40" placeholder="e.g. Custom made T9027" value="' + adEsc(AD.name) + '" oninput="AD.name=this.value;adRenderBar()">'
+    + '<div class="rc-chips" style="margin-top:8px">' + cats.map(function(c) {
+        return '<button class="rc-chip' + (AD.name === c ? ' on' : '') + '" onclick="adPickName(\'' + adAttr(c) + '\')">' + adEsc(c) + '</button>';
+      }).join('') + '</div>';
+}
+function adPickName(c) { AD.name = c; adRenderInfo(); adRenderBar(); }
+function adClean(v) { return String(v || '').replace(/\s+/g, ' ').trim().slice(0, 20); }
+function adAddCol() {
+  var inp = document.getElementById('ad-col'), v = adClean(inp.value);
+  if (v && !AD.cols.some(function(c) { return c.toLowerCase() === v.toLowerCase(); })) AD.cols.push(v);
+  inp.value = ''; inp.focus(); adRenderPicked(); adRenderBar();
+}
+function adAddSize() {
+  var inp = document.getElementById('ad-sz'), v = adClean(inp.value).toUpperCase();
+  if (v && AD.sizes.indexOf(v) === -1) { AD.sizes.push(v); AD.sizes.sort(sortSizes); }
+  inp.value = ''; inp.focus(); adRenderPicked(); adRenderBar();
+}
+function adSet(i) {
+  var set = i === 'same' ? adSameSizes() : AD_SETS[i][1];
+  set.forEach(function(sz) { if (AD.sizes.indexOf(sz) === -1) AD.sizes.push(sz); });
+  AD.sizes.sort(sortSizes); adRenderPicked(); adRenderBar();
+}
+function adSameSizes() {
+  var pid = adExisting(), out = [];
+  if (pid) Object.keys(STOCK_DATA.inventory[pid]).forEach(function(ck) { Object.keys(STOCK_DATA.inventory[pid][ck]).forEach(function(sz) { if (out.indexOf(sz) === -1) out.push(sz); }); });
+  return out.sort(sortSizes);
+}
+function adDrop(kind, i) { AD[kind].splice(i, 1); adRenderPicked(); adRenderBar(); }
+function adRenderPicked() {
+  var pid = adExisting();
+  document.getElementById('ad-sets').innerHTML = (pid ? '<button class="rc-chip" onclick="adSet(\'same\')">Same sizes as ' + adEsc(pid) + '</button>' : '')
+    + AD_SETS.map(function(s, i) { return '<button class="rc-chip" onclick="adSet(' + i + ')">' + s[0] + '</button>'; }).join('');
+  document.getElementById('ad-cols').innerHTML = AD.cols.map(function(c, i) {
+    return '<button class="rc-chip on" title="Remove" onclick="adDrop(\'cols\',' + i + ')">' + adEsc(rcColName(c)) + '</button>'; }).join('');
+  document.getElementById('ad-sizes').innerHTML = AD.sizes.map(function(sz, i) {
+    return '<button class="rc-chip on" title="Remove" onclick="adDrop(\'sizes\',' + i + ')">' + adEsc(sz) + '</button>'; }).join('');
+  var g = '';
+  if (AD.cols.length && AD.sizes.length) {
+    g = '<div class="rc-sec">Pieces on the shelf</div>';
+    AD.cols.forEach(function(c) {
+      g += '<div class="rc-col"><div class="rc-col-head">' + adEsc(rcColName(c)) + '<span id="ad-tot-' + adEsc(c).replace(/\W/g, '_') + '"></span></div><div class="rc-sizes">';
+      AD.sizes.forEach(function(sz) {
+        var k = adKey(c, sz), have = adHave(c, sz);
+        g += '<div class="rc-cell' + (have ? ' ad-have' : '') + '" data-k="' + adEsc(k) + '"><label>' + adEsc(sz) + '</label>'
+          + (have ? '<input type="text" value="—" disabled><span class="rc-was" style="color:var(--stone)">already there</span>'
+                  : '<input type="number" inputmode="numeric" min="0" max="9999" value="' + (AD.qty[k] || 0) + '" onfocus="this.select()" oninput="adQty(this)"><span class="rc-was"></span>')
+          + '</div>';
+      });
+      g += '</div></div>';
+    });
+  }
+  document.getElementById('ad-grid').innerHTML = g;
+}
+function adQty(inp) {
+  var k = inp.closest('.rc-cell').getAttribute('data-k');
+  AD.qty[k] = Math.max(0, Math.min(9999, Math.floor(Number(inp.value)) || 0));
+  adRenderBar();
+}
+function adRenderWho() {
+  var el = document.getElementById('rc-who'); if (!el || !AD) return;
+  var names = (RC_COUNTERS || []).slice();
+  if (names.indexOf('Owner') === -1) names.push('Owner');
+  el.innerHTML = RC_COUNTERS ? names.map(function(n) {
+    return '<button class="rc-chip' + (AD.by === n ? ' on' : '') + '" onclick="AD.by=\'' + adAttr(n) + '\';adRenderWho();adRenderBar()">' + adEsc(n) + '</button>';
+  }).join('') : '<span class="rc-help" style="margin:0">Loading names…</span>';
+}
+function adNeed() {
+  if (!/^[A-Z0-9][A-Z0-9-]{1,19}$/.test(AD.pid)) return 'Type the product code';
+  if (!adExisting() && !String(AD.name).trim()) return 'Type the product name';
+  if (!AD.cols.length) return 'Add a colour';
+  if (!AD.sizes.length) return 'Add a size';
+  if (!adLines().length) return 'Those sizes are already there';
+  if (!AD.by) return 'Choose who counted';
+  return '';
+}
+function adRenderBar() {
+  var bar = document.getElementById('rc-bar'); if (!AD) return;
+  if (AD.step === 'form') {
+    var need = adNeed(), n = need ? 0 : adLines().length;
+    bar.innerHTML = '<button class="rc-go" ' + (need ? 'disabled' : '') + ' onclick="adReview()">' + (need || 'Review ' + n + ' size' + (n === 1 ? '' : 's')) + '</button>';
+  } else {
+    bar.innerHTML = '<button class="rc-back" onclick="adRender()">Back</button><button class="rc-go" onclick="adSave(this)">Save to Palladium Stock</button>';
+  }
+}
+function adReview() {
+  if (adNeed()) return;
+  AD.step = 'review';
+  var lines = adLines(), pcs = 0, pid = adExisting() || AD.pid;
+  var rows = lines.map(function(l) { pcs += l.qty;
+    return '<div class="rc-rev-row"><b>' + adEsc(rcColName(l.col)) + ' · ' + adEsc(l.sz) + '</b><span class="rc-rev-ba"></span><span class="rc-rev-ch">' + l.qty + ' pcs</span></div>'; }).join('');
+  document.getElementById('rc-body').innerHTML =
+    '<div class="rc-top"><h2>Check before saving</h2><button class="rc-x" onclick="adClose()">✕ Close</button></div>'
+    + '<p class="rc-help">These rows will be added to Palladium Stock. Sizes with 0 pieces are added too, so they can be recounted later. Tap Back to fix anything.</p>'
+    + '<div class="rc-msg" id="rc-msg"></div>'
+    + '<div class="rc-sec" style="margin-top:4px">' + adEsc(pid) + ' · ' + adEsc(adExisting() ? adCategoryOf(pid) : AD.name.trim()) + (adExisting() ? '' : ' · new product') + '</div>'
+    + '<div class="rc-rev">' + rows + '</div>'
+    + '<div class="rc-sum"><span>Sizes added</span><b>' + lines.length + '</b><span>Pieces</span><b>' + pcs + '</b>'
+    + '<span>Counted by</span><b>' + adEsc(AD.by) + '</b>'
+    + (AD.note.trim() ? '<span>Note</span><b>' + adEsc(AD.note.trim()) + '</b>' : '') + '</div>';
+  adRenderBar();
+  document.getElementById('rc-overlay').scrollTop = 0;
+}
+function adSave(btn) {
+  if (!AD) return;
+  var lines = adLines(), pid = adExisting() || AD.pid, id = AD.id;
+  btn.disabled = true; btn.textContent = 'Saving…';
+  google.script.run
+    .withSuccessHandler(function(r) {
+      if (!AD || AD.id !== id) return;
+      if (r && r.success) {
+        var from = AD.from;
+        STOCK_DATA = null; try { localStorage.removeItem('bm_cache_palinv'); } catch (e) {}
+        adClose(true);
+        showToast(r.alreadyDone ? 'Already saved' : 'Added ' + r.added + ' size' + (r.added === 1 ? '' : 's') + ' of ' + r.pid + ' (' + r.pcs + ' pcs)');
+        if (from === 'owner') { if (OWNER_TAB === 'stock' && OWNER_DATA) ownerRender(); }
+        else if (CURRENT_PANEL === 'stores') palShowStock();
+        return;
+      }
+      btn.disabled = false; btn.textContent = 'Save to Palladium Stock';
+      var m = document.getElementById('rc-msg'); if (m) { m.textContent = '⚠ ' + ((r && r.error) || 'Could not save'); m.style.display = 'block'; }
+    })
+    .withFailureHandler(function() {
+      btn.disabled = false; btn.textContent = 'Save to Palladium Stock';
+      var m = document.getElementById('rc-msg'); if (m) { m.textContent = '⚠ Connection problem. Nothing is lost — tap Save again.'; m.style.display = 'block'; }
+    })
+    .palladiumAddItem(pid, AD.name.trim(), lines, AD.note.trim(), AD.by, id);
 }
 
 // ── SHOP STOCK (Palladium sees Burmelin and Nana, read from Loyverse) ─────
