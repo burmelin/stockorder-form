@@ -306,6 +306,7 @@ function handleApi(action, params, body) {
     case 'palladiumSell':        out = palladiumSell(body, body.items, body.saleId); break;
     case 'palladiumCounters':    out = palladiumCounters(body); break;
     case 'palladiumRecount':     out = palladiumRecount(body, body.lines, body.reason, body.note, body.countedBy, body.recountId); break;
+    case 'palladiumAddItem':     out = palladiumAddItem(body, body.pid, body.name, body.lines, body.note, body.countedBy, body.addId); break;
     case 'whoAmI':               out = (body && body.token && body.authStore) ? { success: true, login: body.authStore } : { success: false, error: 'Please log in again.', needLogin: true }; break;
     case 'leaveStaffList':       out = leaveStaffList(body); break;
     case 'leaveSignIn':          out = leaveSignIn(body, body.staffId, body.pin); break;
@@ -1388,7 +1389,7 @@ function getHistorySheet(ss) {
 // changes: [{store,pid,col,sz,before,after}] — unchanged quantities are skipped
 function logHistory(ss, changes, action, ref, by) {
   var now = new Date();
-  var rows = (changes || []).filter(function(c) { return c.before !== c.after; }).map(function(c) {
+  var rows = (changes || []).filter(function(c) { return c.force || c.before !== c.after; }).map(function(c) {
     return [now, c.store, c.pid, c.col, c.sz, c.after - c.before, c.before, c.after, c.action || action, c.ref || ref || '', by || ''];
   });
   if (!rows.length) return;
@@ -1589,6 +1590,87 @@ function palladiumRecount(b, lines, reason, note, countedBy, recountId) {
     logHistory(ss, changes, 'Recount: ' + reason, recountId + (note ? ' · ' + note : ''), countedBy + ' (' + login + ' login)');
     SpreadsheetApp.flush();
     return { success: true, saved: changes.length };
+  } catch (e) {
+    return { success: false, error: e.toString() };
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+// ─── PALLADIUM: ADD A NEW ITEM, COLOUR OR SIZE ───────────────
+// (8 Dec 2026) Nobody types in the Palladium Stock tab, so a product that is not there yet (or a
+// new colour or size of one that is) is added from the app. New rows go at the bottom of the tab:
+// ID (code+colour+size) | Product ID | Category | Color | Size | Stock. A size that is already in
+// the tab is refused (change it with Recount). Every new size is logged in Stock History.
+var ADD_MAX_LINES = 300;
+var ADD_CODE_RE = /^[A-Z0-9][A-Z0-9-]{1,19}$/;
+var ADD_PART_RE = /^[A-Za-z0-9][A-Za-z0-9 #.\/-]{0,19}$/;
+
+// lines: [{ col, sz, qty }]. name is used only for a code that is new to the tab (its category).
+function palladiumAddItem(b, pid, name, lines, note, countedBy, addId) {
+  if (!canRecount(b)) return { success: false, error: 'Please log out and log in again as Palladium.', needLogin: true };
+  addId = String(addId || '').trim();
+  if (!/^AD-[A-Za-z0-9]{4,20}$/.test(addId)) return { success: false, error: 'Missing ID. Close the app and open it again.' };
+  pid = String(pid || '').replace(/\s+/g, '').toUpperCase();
+  if (!ADD_CODE_RE.test(pid)) return { success: false, error: 'The code must be 2–20 letters or numbers (for example T9027C).' };
+  name = String(name || '').replace(/\s+/g, ' ').trim().slice(0, 40);
+  note = String(note || '').replace(/\s+/g, ' ').trim().slice(0, 120);
+  countedBy = String(countedBy || '').replace(/\s+/g, ' ').trim().slice(0, 40);
+  if (!countedBy) return { success: false, error: 'Choose who counted.' };
+  var bad = null, seen = {}, twice = null;
+  lines = (lines || []).map(function(l) {
+    var col = String(l.col == null ? '' : l.col).replace(/\s+/g, ' ').trim();
+    var sz = String(l.sz == null ? '' : l.sz).replace(/\s+/g, ' ').trim().toUpperCase();
+    var qty = Number(l.qty);
+    if (!ADD_PART_RE.test(col) || !ADD_PART_RE.test(sz) || !(qty >= 0 && qty <= 9999 && Math.floor(qty) === qty)) bad = l;
+    var k = col.toLowerCase() + '|' + sz;
+    if (seen[k]) twice = col + ' size ' + sz;
+    seen[k] = 1;
+    return { col: col, sz: sz, qty: qty };
+  });
+  if (bad) return { success: false, error: 'Colours and sizes: up to 20 letters or numbers. Pieces: whole numbers from 0 to 9999.' };
+  if (twice) return { success: false, error: twice + ' is listed twice.' };
+  if (!lines.length) return { success: false, error: 'Add at least one colour and one size.' };
+  if (lines.length > ADD_MAX_LINES) return { success: false, error: 'Too many sizes at once (' + ADD_MAX_LINES + ' max). Save in two parts.' };
+
+  var lock = LockService.getScriptLock();
+  try { lock.waitLock(25000); } catch (e) { return { success: false, error: 'Server busy — please try again.' }; }
+  try {
+    var ss = SpreadsheetApp.getActiveSpreadsheet();
+    if (recountSaved(ss, addId)) return { success: true, alreadyDone: true };
+    var sheet = getPalladiumSheet(ss);
+    if (!sheet) return { success: false, error: 'Palladium stock tab not found.' };
+    var data = sheet.getDataRange().getValues();
+    var have = {}, category = '', sheetPid = '', lastUsed = sheetDataStart(data);   // header row
+    for (var r = sheetDataStart(data); r < data.length; r++) {
+      var rp = String(data[r][1]).trim();
+      if (rp || String(data[r][0]).trim()) lastUsed = r + 1;
+      if (rp.toUpperCase() !== pid) continue;
+      if (!sheetPid) sheetPid = rp;
+      if (!category) category = String(data[r][2]).trim();
+      have[String(data[r][3]).trim().toLowerCase() + '|' + String(data[r][4]).trim().toUpperCase()] = 1;
+    }
+    var isNew = !category && !Object.keys(have).length;
+    if (isNew && !name) return { success: false, error: 'Type the product name for the new code ' + pid + '.' };
+    if (!category) category = name;
+    var already = lines.filter(function(l) { return have[l.col.toLowerCase() + '|' + l.sz]; });
+    if (already.length) {
+      return { success: false, already: already.map(function(l) { return { col: l.col, sz: l.sz }; }),
+               error: pid + ' already has ' + already.map(function(l) { return l.col + ' size ' + l.sz; }).join(', ')
+                    + ' in Palladium Stock. Take those out here and change them with ✏️ Recount.' };
+    }
+    if (sheetPid) pid = sheetPid;   // spelled as the tab already has it
+    var rows = lines.map(function(l) { return [pid + l.col.replace(/\s+/g, '') + l.sz, pid, category, l.col, l.sz, l.qty]; });
+    var range = sheet.getRange(lastUsed + 1, 1, rows.length, 6);
+    range.setNumberFormat('@');                                    // keep "01" or "048" as typed
+    sheet.getRange(lastUsed + 1, 6, rows.length, 1).setNumberFormat('0');
+    range.setValues(rows);
+    var login = isEmployee(b.auth) ? 'Palladium' : 'Owner';
+    logHistory(ss, lines.map(function(l) {
+      return { store: 'Palladium', pid: pid, col: l.col, sz: l.sz, before: 0, after: l.qty, force: true };   // 0 pcs too
+    }), isNew ? 'New item' : 'New colour/size', addId + (note ? ' · ' + note : ''), countedBy + ' (' + login + ' login)');
+    SpreadsheetApp.flush();
+    return { success: true, pid: pid, category: category, added: rows.length, pcs: lines.reduce(function(t, l) { return t + l.qty; }, 0), isNew: isNew };
   } catch (e) {
     return { success: false, error: e.toString() };
   } finally {
