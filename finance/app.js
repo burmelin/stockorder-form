@@ -620,7 +620,14 @@ async function openDetail(kind, name) {
   currentDetail = { kind, name, allRows: [], headline: 0 };
   try {
     const tx = await loadTx();
-    const rows = tx.filter((t) => (kind === 'shop' ? t.shop === name : t.customer === name)).sort(byDateAsc);
+    let rows = tx.filter((t) => (kind === 'shop' ? t.shop === name : t.customer === name));
+    // Office Cash: a shop's collection is saved on the shop's own row (its cash out), so
+    // show each one here too as cash coming in, the same way Home counts the Office card.
+    if (kind === 'shop' && name === Statement.OFFICE) {
+      rows = rows.concat(tx.filter((t) => t.category === 'Collection (to Palladium)' && t.shop !== name && t.cashOut)
+        .map((t) => ({ ...t, cashIn: t.cashOut, cashOut: 0, bankIn: 0, bankOut: 0, category: `Collection from ${Statement.label(t.shop)}` })));
+    }
+    rows.sort(byDateAsc);
     // running total computed cumulatively over ALL of this shop's/customer's rows
     let run = 0;
     rows.forEach((t) => {
