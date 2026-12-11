@@ -537,3 +537,7 @@ button, input, select, textarea { font-family: inherit; }
 .stmt .cash-shift th { text-align: left; font-weight: 400; }
 .stmt .cash-ok { font-size: 9.5px; font-weight: 700; color: #067647; background: #DCFAE6; border-radius: 4px; padding: 0 4px; white-space: nowrap; }
 .cash-only { display: flex; gap: 6px; align-items: center; margin: 6px 0; }
+
+/* Home → Bank row and the tappable Bank figure in the top card */
+.row .name .hint { font-size: 12px; color: var(--stone); font-weight: 500; margin-left: 4px; }
+#heroBank { cursor: pointer; }

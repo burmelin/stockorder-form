@@ -240,6 +240,8 @@ function renderDashboard(d) {
   $('mockBanner').hidden = !d.mock;
   $('totalCash').textContent = fmt(d.totals.cash);
   $('totalBank').textContent = fmt(d.totals.bank);
+  $('bankRowAmount').innerHTML = `${fmt(d.totals.bank)}<span class="chevron">›</span>`;
+  $('bankRowAmount').className = 'amount ' + (d.totals.bank < 0 ? 'neg' : 'pos');
   $('totalGrand').textContent = fmt(d.totals.grand);
   $('heroCredit').textContent = fmt(d.totalCredit);
   $('drawerTotal').textContent = fmt(d.shops.reduce((n, s) => n + s.cash, 0));
@@ -608,7 +610,7 @@ let currentDetail = null;
 
 async function openDetail(kind, name) {
   showPage('detail');
-  $('detailTitle').textContent = kind === 'shop' ? Statement.label(name) : name;
+  $('detailTitle').textContent = kind === 'bank' ? 'Bank (KBank)' : kind === 'shop' ? Statement.label(name) : name;
   $('detailSub').textContent = 'Loading…';
   $('detailSummary').innerHTML = '';
   $('detailList').innerHTML = '';
@@ -620,6 +622,14 @@ async function openDetail(kind, name) {
   currentDetail = { kind, name, allRows: [], headline: 0 };
   try {
     const tx = await loadTx();
+    if (kind === 'bank') {
+      const rows = Statement.bankRows(tx);
+      currentDetail.allRows = rows;
+      currentDetail.headline = rows.length ? rows[rows.length - 1]._run : 0;
+      $('detailFilter').hidden = false;
+      renderDetail();
+      return;
+    }
     let rows = tx.filter((t) => (kind === 'shop' ? t.shop === name : t.customer === name));
     // Office Cash: a shop's collection is saved on the shop's own row (its cash out), so
     // show each one here too as cash coming in, the same way Home counts the Office card.
@@ -651,7 +661,15 @@ function renderDetail() {
   const filtered = allRows.filter((t) => shown(t) && inRange(t.date, r));
   $('detailSub').textContent = `${r.label} · ${filtered.length} transaction${filtered.length === 1 ? '' : 's'}`;
 
-  if (kind === 'shop') {
+  if (kind === 'bank') {
+    let bankIn = 0, bankOut = 0;
+    filtered.forEach((t) => { bankIn += t.bankIn; bankOut += t.bankOut; });
+    $('detailListLabel').textContent = 'In & Out';
+    $('detailSummary').innerHTML = `
+      <div class="total-card in"><span class="label">Money In</span><span class="value">${fmt(bankIn)}</span></div>
+      <div class="total-card out"><span class="label">Money Out</span><span class="value">${fmt(bankOut)}</span></div>
+      <div class="total-card grand wide"><span class="label">Bank balance (all-time)</span><span class="value">${fmt(headline)}</span></div>`;
+  } else if (kind === 'shop') {
     let cashIn = 0, cashOut = 0, bankIn = 0, bankOut = 0;
     filtered.forEach((t) => { cashIn += t.cashIn; cashOut += t.cashOut; bankIn += t.bankIn; bankOut += t.bankOut; });
     $('detailListLabel').textContent = 'In & Out';
@@ -673,10 +691,13 @@ function renderDetail() {
 
   if (!filtered.length) { $('detailList').innerHTML = ''; $('detailEmpty').hidden = false; return; }
   $('detailEmpty').hidden = true;
-  const runLabel = kind === 'shop' ? 'drawer' : 'balance';
+  const runLabel = kind === 'shop' ? 'drawer' : kind === 'bank' ? 'bank' : 'balance';
   $('detailList').innerHTML = filtered.slice().sort(byDateDesc).map((t) => {
     const amts = [];
-    if (kind === 'shop') {
+    if (kind === 'bank') {
+      if (t.bankIn) amts.push(`<span class="amt in">+${fmt(t.bankIn)}</span>`);
+      if (t.bankOut) amts.push(`<span class="amt out">−${fmt(t.bankOut)}</span>`);
+    } else if (kind === 'shop') {
       if (t.cashIn) amts.push(`<span class="amt in">+${fmt(t.cashIn)} cash</span>`);
       if (t.bankIn) amts.push(`<span class="amt in">+${fmt(t.bankIn)} bank</span>`);
       if (t.cashOut) amts.push(`<span class="amt out">−${fmt(t.cashOut)} cash</span>`);
@@ -684,13 +705,20 @@ function renderDetail() {
     } else if (t.category === 'Credit Sale') amts.push(`<span class="amt credit">+${fmt(t.creditAmount)}</span>`);
     else if (t.category === 'Customer Payment') amts.push(`<span class="amt pay">−${fmt(t.cashIn + t.bankIn)}</span>`);
     const opening = /opening/i.test(t.notes);
-    const label = (kind === 'customer' && opening) ? 'Opening balance' : t.category;
-    const meta = fmtDate(t.date) + (t.notes && !(kind === 'customer' && opening) ? ' · ' + esc(t.notes) : '');
+    const label = (kind === 'customer' && opening) ? 'Opening balance' : kind === 'bank' ? bankLabel(t) : t.category;
+    const meta = fmtDate(t.date) + (kind === 'bank' && t.shop ? ' · ' + esc(Statement.label(t.shop)) : '') + (t.notes && !(kind === 'customer' && opening) ? ' · ' + esc(t.notes) : '');
     return `<li><div class="tx tappable" data-row="${t.row}">
       <div class="tx-left"><div class="tx-cat">${esc(label)}</div><div class="tx-meta">${meta}</div></div>
       <div class="tx-amounts">${amts.join('') || '<span class="amt">—</span>'}<span class="amt-run">${runLabel} ${fmt(t._run)}</span><span class="chevron">›</span></div>
     </div></li>`;
   }).join('');
+}
+
+// Plain names on the Bank page: what the money is, not the sheet's category name
+function bankLabel(t) {
+  if (t.category === 'Retail Sale') return 'Card / QR sales';
+  if (t.category === 'Card Fee') return 'Card fee (estimated)';
+  return Statement.catLabel(t.category);
 }
 
 function buildStatement() {
@@ -736,6 +764,8 @@ $('shareBtn').addEventListener('click', () => {
   window.print();
 });
 $('shopList').addEventListener('click', (e) => { const el = e.target.closest('[data-shop]'); if (el) openDetail('shop', el.dataset.shop); });
+$('bankRow').addEventListener('click', () => openDetail('bank', 'Bank'));
+$('heroBank').addEventListener('click', () => openDetail('bank', 'Bank'));
 $('creditList').addEventListener('click', (e) => { const el = e.target.closest('[data-customer]'); if (el) openDetail('customer', el.dataset.customer); });
 
 // ---- record form ----

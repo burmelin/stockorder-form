@@ -161,7 +161,17 @@
     };
   }
 
-  const api = { build, label, catLabel, OFFICE };
+  // Bank page (Home → Bank): every row that moved bank money, oldest first, each with the
+  // bank balance after it. Same sum as the Dashboard's Bank (all Bank In − all Bank Out),
+  // so the last row's balance = the Bank figure on Home.
+  function bankRows(tx) {
+    let run = 0;
+    return tx.filter((t) => t.bankIn || t.bankOut)
+      .slice().sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : a.row - b.row))
+      .map((t) => { run += (t.bankIn || 0) - (t.bankOut || 0); return { ...t, _run: run }; });
+  }
+
+  const api = { build, bankRows, label, catLabel, OFFICE };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.Statement = api;
 })(typeof window !== 'undefined' ? window : globalThis);
