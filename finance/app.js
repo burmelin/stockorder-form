@@ -1885,9 +1885,59 @@ $('reportSeg').addEventListener('click', (e) => {
   $('stPanel').hidden = b.dataset.report !== 'statement';
   $('bankCard').hidden = b.dataset.report !== 'bank';
   $('clockPanel').hidden = b.dataset.report !== 'clock';
+  $('todayPanel').hidden = b.dataset.report !== 'today';
   if (b.dataset.report === 'bank') loadBankCard();
   if (b.dataset.report === 'clock') openClock();
+  if (b.dataset.report === 'today') loadToday();
 });
+
+// ================= today's shifts (live) =================
+// Loyverse's API has no Time clock data, so this shows what it does have: when each POS was
+// opened / closed and by whom, and each person's first and last sale today (api/_liveshifts.js).
+// Burmelin: a POS first opened after 10:30 is flagged (owner's late rule). Owner login only.
+async function loadToday() {
+  const state = $('todayState'), doc = $('todayDoc');
+  state.classList.remove('error');
+  if (doc.innerHTML) doc.classList.add('stale');
+  else { state.hidden = false; state.textContent = 'Loading…'; }
+  try {
+    const resp = await api('/api/timecards?live=1');
+    const data = await resp.json();
+    if (!resp.ok) throw new Error(data.error || 'Server error');
+    doc.innerHTML = todayHtml(data);
+    state.hidden = true;
+  } catch (err) {
+    state.hidden = false; state.classList.add('error'); state.textContent = 'Could not load: ' + err.message;
+  } finally {
+    doc.classList.remove('stale');
+  }
+}
+$('todayRefresh').addEventListener('click', loadToday);
+
+function todayHtml(r) {
+  const opened = (t) => `${esc(t.opened)}${t.fromBefore ? ' <span class="note">(yesterday)</span>' : ''}${t.late ? ' <span class="st-flag">After 10:30</span>' : ''}`;
+  const closed = (t) => (t.closed ? esc(t.closed) : '<span class="st-flag open">still open</span>');
+  const by = (n) => (n ? `<br><span class="note">${esc(n)}</span>` : '');
+  const tills = r.tills.length ? `
+    <table class="st-list">
+      <thead><tr><th>Shop</th><th>POS</th><th>Opened</th><th>Closed</th></tr></thead>
+      <tbody>${r.tills.map((t) => `<tr><td class="nowrap"><b>${esc(t.shop)}</b></td><td>${esc(t.till)}</td>
+        <td class="nowrap">${opened(t)}${by(t.openedBy)}</td><td class="nowrap">${closed(t)}${by(t.closedBy)}</td></tr>`).join('')}</tbody>
+    </table>` : '<p class="st-none">No POS opened yet today.</p>';
+  const people = r.people.length ? `
+    <table class="st-list">
+      <thead><tr><th>Name</th><th>Shop</th><th>First sale</th><th>Last sale</th><th class="num">Sales</th></tr></thead>
+      <tbody>${r.people.map((p) => `<tr><td><b>${esc(p.name)}</b></td><td class="nowrap">${esc(p.shop)}</td>
+        <td class="nowrap">${esc(p.first)}</td><td class="nowrap">${esc(p.last)}</td><td class="num">${p.sales}</td></tr>`).join('')}</tbody>
+    </table>` : '<p class="st-none">No sales yet today.</p>';
+  return `
+    <header class="st-head">
+      <div><div class="st-brand">Burmelin</div><h2>Today's shifts</h2><div class="st-period">${longDate(r.day, true)} · updated ${esc(r.at)}</div></div>
+    </header>
+    <h3>POS opened and closed <span>Thai time</span></h3>${tills}
+    <p class="note">Burmelin: a POS first opened after 10:30 is marked.</p>
+    <h3>Who made sales <span>first and last sale, not clock-in</span></h3>${people}`;
+}
 
 // ================= clock in / out =================
 // Staff clock in and out on the Loyverse Time clock. Loyverse's API doesn't share those

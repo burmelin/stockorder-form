@@ -358,6 +358,7 @@
     <button type="button" data-report="statement" class="on">Statement</button>
     <button type="button" data-report="bank">Bicasso card sales</button>
     <button type="button" data-report="clock">Clock in/out</button>
+    <button type="button" data-report="today">Today's shifts</button>
   </div>
 
   <div id="stPanel">
@@ -434,6 +435,17 @@
     <p id="clockState" class="load-state" hidden></p>
     <div class="stmt-scroll"><article id="clockDoc" class="stmt"></article></div>
   </section>
+
+  <section id="todayPanel" hidden>
+    <div class="card stmt-controls">
+      <p class="rule-hint">Live from Loyverse. Loyverse does not share Time clock times, so this shows when each POS was opened and each person's first and last sale. For pay and late days, use <b>Clock in/out</b>.</p>
+      <div class="stmt-actions">
+        <button type="button" id="todayRefresh" class="save-btn">Refresh</button>
+      </div>
+    </div>
+    <p id="todayState" class="load-state" hidden></p>
+    <div class="stmt-scroll"><article id="todayDoc" class="stmt"></article></div>
+  </section>
 </main>
 
 <!-- ============ NAV ============ -->
@@ -450,6 +462,6 @@
 
 <script src="/finance/statement.js?v=8"></script>
 <script src="/finance/timecards.js?v=1"></script>
-<script src="/finance/app.js?v=13"></script>
+<script src="/finance/app.js?v=14"></script>
 </body>
 </html>
