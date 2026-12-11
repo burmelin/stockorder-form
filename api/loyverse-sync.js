@@ -4,7 +4,9 @@
 // Sale to that account), plus one row per drawer pay-out/pay-in (collection, salary,
 // expense, neighbour payment), classified from the note staff typed in Loyverse, plus at
 // Bicasso one "Card Fee" row per day: the bank's estimated fee on card sales as Bank Out, so
-// Bank shows what the bank actually pays in (see planFees).
+// Bank shows what the bank actually pays in (see planFees), plus an Adjustment for each
+// shift whose closing count or starting cash didn't match (see planCounts), so each Finance
+// drawer equals what staff counted.
 //
 //   ?date=YYYY-MM-DD   last day to sync (default: today, in LOYVERSE_TIMEZONE)
 //   ?days=N            how many days back from `date` (default 2 = yesterday + today, max 31;
@@ -16,7 +18,7 @@
 // by hand in the sheet is kept as it is (see planSync / planMovements). Vercel Cron calls it daily
 // (see vercel.json) with "Authorization: Bearer $CRON_SECRET".
 const { verifyWritten, logSync, SHEET_ID, MOCK, MOCK_CUSTOMER_SHOPS, getSheetsClient, currentPin, checkPin, readMasterEntry, sheetFullError, customerShopMap } = require('./_google');
-const { TAG, TIMEZONE, lvGetAll, localDate, addDays, mapStores, mapDevices, shopResolver, neighbourAccounts, dailyTotals, planSync, planMovements, planFees } = require('./_loyverse');
+const { TAG, TIMEZONE, lvGetAll, localDate, addDays, mapStores, mapDevices, shopResolver, neighbourAccounts, dailyTotals, planSync, planMovements, planFees, planCounts } = require('./_loyverse');
 const { DEPOSITS_TAB, depositsFromRows, learnedRate } = require('./_cardfees');
 
 const MOCK_SHOPS = ['Palladium', 'Bicasso 1', 'Bicasso 2', 'Nana', 'Burmelin'];
@@ -80,7 +82,9 @@ module.exports = async function handler(req, res) {
       lvGetAll('/stores', 'stores'),
       lvGetAll('/pos_devices', 'pos_devices'),
       lvGetAll('/receipts', 'receipts', window),
-      lvGetAll('/shifts', 'shifts', window),
+      // two weeks further back, so each shift's starting cash can be checked against the
+      // last closing count on its POS (planCounts)
+      lvGetAll('/shifts', 'shifts', { ...window, created_at_min: `${addDays(from, -15)}T00:00:00.000Z` }),
     ]);
 
     // Bicasso 1 and 2 share one Loyverse store: the till ("POS device") says which shop
@@ -94,7 +98,7 @@ module.exports = async function handler(req, res) {
     for (const name of missing) warnings.push(`No till called "${name}" in Loyverse — its sales would count for the store's own shop. Check the till's name in Back Office → POS devices`);
     const storeName = new Map(stores.map((st) => [st.id, st.name]));
     const tills = devices.map((d) => ({ name: d.name, store: storeName.get(d.store_id) || '', shop: shopOf(d) || '' }));
-    const plan = [...planSync(totals, existing, addDays(today, -1)), ...moves.actions, ...planFees(totals, existing, feeRate)];
+    const plan = [...planSync(totals, existing, addDays(today, -1)), ...moves.actions, ...planCounts(shifts, shopOf, dates, existing), ...planFees(totals, existing, feeRate)];
 
     // Receipts from stores we couldn't map, so the user knows money is being left out.
     const unmatchedCounts = unmatched.map((u) => {

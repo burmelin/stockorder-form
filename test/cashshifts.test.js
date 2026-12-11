@@ -53,3 +53,51 @@ test('date range checks', () => {
   assert.match(checkRange('2026-10-01', '2026-12-31'), /62 days/);
   assert.match(checkRange('1 Dec', '2026-12-01'), /YYYY/);
 });
+
+const { drawerCheck } = require('../api/_cashshifts');
+const { planCounts, TAG } = require('../api/_loyverse');
+
+test('Finance drawer vs last closing count, finished days before today only', () => {
+  const shifts = [
+    { day: '2026-12-10', shop: 'Burmelin', sheetShop: 'Bicasso 1', open: false, closedDay: '2026-12-10', closed: '21:12', counted: 34844 },
+    { day: '2026-12-10', shop: 'Nana', sheetShop: 'Nana', open: false, closedDay: '2026-12-10', closed: '15:00', counted: 100 },
+    { day: '2026-12-10', shop: 'Nana', sheetShop: 'Nana', open: false, closedDay: '2026-12-11', closed: '00:05', counted: 19868 },
+    { day: '2026-12-11', shop: 'Nana', sheetShop: 'Nana', open: true, counted: null },
+  ];
+  const master = [
+    { date: '2026-12-09', shop: 'Bicasso 1', cashIn: 30000, cashOut: 0 },
+    { date: '2026-12-10', shop: 'Bicasso 1', cashIn: 4600, cashOut: 350 },
+    { date: '2026-12-11', shop: 'Bicasso 1', cashIn: 9999, cashOut: 0 }, // after the day: not counted
+    { date: '2026-12-10', shop: 'Nana', cashIn: 19868, cashOut: 0 },
+  ];
+  assert.deepStrictEqual(drawerCheck(master, shifts, '2026-12-11'), [
+    { day: '2026-12-10', shop: 'Burmelin', finance: 34250, counted: 34844, gap: -594 },
+    { day: '2026-12-10', shop: 'Nana', finance: 19868, counted: 19868, gap: 0 },
+  ]);
+});
+
+test('planCounts books closing over/short and starting-cash gaps as Adjustments, from COUNT_FROM', () => {
+  const stores = new Map([['S1', 'Bicasso 1']]);
+  const shopOf = (s) => stores.get(s.store_id) || '';
+  const sh = (o) => ({ store_id: 'S1', pos_device_id: 'D1', starting_cash: 0, expected_cash: 0, actual_cash: 0, ...o });
+  const shifts = [
+    sh({ opened_at: th('2026-12-10', '10:00'), closed_at: th('2026-12-10', '21:00'), starting_cash: 1000, expected_cash: 5000, actual_cash: 4990 }), // before COUNT_FROM
+    sh({ opened_at: th('2026-12-11', '10:05'), closed_at: th('2026-12-11', '21:10'), starting_cash: 4900, expected_cash: 8000, actual_cash: 8050 }),
+    sh({ opened_at: th('2026-12-12', '10:00'), closed_at: th('2026-12-12', '21:00'), starting_cash: 8050, expected_cash: 9000, actual_cash: 9000 }),
+  ];
+  const dates = new Set(['2026-12-10', '2026-12-11', '2026-12-12']);
+  const plan = planCounts(shifts, shopOf, dates, [], 'Asia/Bangkok', '2026-12-11');
+  assert.deepStrictEqual(plan.map((p) => [p.date, p.shop, p.category, p.cashIn || 0, p.cashOut || 0, p.action]), [
+    ['2026-12-11', 'Bicasso 1', 'Adjustment', 0, 90, 'add'],
+    ['2026-12-11', 'Bicasso 1', 'Adjustment', 50, 0, 'add'],
+  ]);
+  assert.match(plan[0].note, /Starting cash ฿4,900 is ฿90 less than the last closing count ฿4,990 · opened 10:05/);
+  assert.match(plan[1].note, /Cash count over ฿50 \(counted ฿8,050, expected ฿8,000\) · closed 21:10/);
+  // a re-run finds them; one corrected by hand is kept
+  const existing = [
+    { row: 900, date: '2026-12-11', shop: 'Bicasso 1', category: 'Adjustment', enteredBy: TAG, notes: plan[0].note, cashIn: 0, cashOut: 90 },
+    { row: 901, date: '2026-12-11', shop: 'Bicasso 1', category: 'Adjustment', enteredBy: TAG, notes: plan[1].note, cashIn: 40, cashOut: 0 },
+  ];
+  const again = planCounts(shifts, shopOf, dates, existing, 'Asia/Bangkok', '2026-12-11');
+  assert.deepStrictEqual(again.map((p) => [p.action, p.row]), [['unchanged', 900], ['skip', 901]]);
+});

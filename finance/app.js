@@ -1960,6 +1960,21 @@ function cashShiftHtml(s) {
       </tbody>
     </table>`;
 }
+// Finance drawer at the end of each day vs the last Loyverse closing count (should match)
+function drawersHtml(list, onlyOff) {
+  if (!list) return '<p class="note">Could not read the Finance drawers this time.</p>';
+  const rows = onlyOff ? list.filter((d) => d.gap !== 0) : list;
+  const off = list.filter((d) => d.gap !== 0).length;
+  const gap = (d) => (d.gap === 0 ? '<span class="cash-ok">matches</span>'
+    : `<span class="st-flag">Finance ${baht(Math.abs(d.gap))} ${d.gap > 0 ? 'higher' : 'lower'}</span>`);
+  return `
+    <h3>Finance drawer vs Loyverse count <span>end of each day, after the 06:00 import</span></h3>
+    ${rows.length ? `<table class="st-list">
+      <thead><tr><th>Day</th><th>Shop</th><th class="num">Finance</th><th class="num">Counted</th><th></th></tr></thead>
+      <tbody>${rows.map((d) => `<tr><td class="nowrap">${shortDate(d.day)}</td><td class="nowrap">${esc(d.shop)}</td>
+        <td class="num">${Math.round(d.finance).toLocaleString('en-US')}</td><td class="num">${Math.round(d.counted).toLocaleString('en-US')}</td><td>${gap(d)}</td></tr>`).join('')}</tbody>
+    </table>` : `<p class="st-none">${off || !list.length ? 'No finished days in these dates yet.' : 'Every day matches.'}</p>`}`;
+}
 function cashHtml(r, onlyOff) {
   const m = r.summary;
   const off = (s) => (s.diff !== null && s.diff !== 0) || (s.startDiff !== null && s.startDiff !== 0);
@@ -1977,10 +1992,12 @@ function cashHtml(r, onlyOff) {
       <tr><td>Closing count didn't match</td><td class="num">${m.closeOff ? `<span class="st-flag">${m.closeOff}</span>` : '<span class="cash-ok">none</span>'}</td></tr>
       ${m.over ? `<tr><td>Cash over (more than expected)</td><td class="num">${bahtDiff(m.over)}</td></tr>` : ''}
       ${m.short ? `<tr><td>Cash short (less than expected)</td><td class="num">${baht(m.short)}</td></tr>` : ''}
+      ${r.drawers ? `<tr><td>Finance drawer didn't match the count</td><td class="num">${r.drawers.some((d) => d.gap !== 0) ? `<span class="st-flag">${r.drawers.filter((d) => d.gap !== 0).length} day${r.drawers.filter((d) => d.gap !== 0).length === 1 ? '' : 's'}</span>` : '<span class="cash-ok">none</span>'}</td></tr>` : ''}
       <tr><td>Starting cash didn't match last closing</td><td class="num">${m.startOff ? `<span class="st-flag">${m.startOff}</span>` : '<span class="cash-ok">none</span>'}</td></tr>
     </tbody></table>
+    ${drawersHtml(r.drawers, onlyOff)}
     ${body}
-    <p class="st-foot">Expected cash = starting cash + cash sales − cash refunds + paid in − paid out (Loyverse). Starting cash should equal what was counted when that POS last closed: a gap means cash was taken out or added without a Paid out / Paid in, or a count was typed wrong. Card and QR sales are not in the drawer, so they are not here.</p>`;
+    <p class="st-foot">Expected cash = starting cash + cash sales − cash refunds + paid in − paid out (Loyverse). Starting cash should equal what was counted when that POS last closed: a gap means cash was taken out or added without a Paid out / Paid in, or a count was typed wrong. Card and QR sales are not in the drawer, so they are not here. The daily import books every closing or starting-cash difference as an Adjustment, so the Finance drawer follows what staff counted.</p>`;
 }
 
 // ================= clock in / out =================
