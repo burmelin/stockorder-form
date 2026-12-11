@@ -25,10 +25,8 @@ function buildCash({ stores, devices, employees, shifts, from, to, storeShop, tz
   const deviceName = new Map((devices || []).map((d) => [d.id, d.name]));
   const who = new Map((employees || []).map((e) => [e.id, e.name]));
   const nameOf = (id) => (id && who.get(id)) || '';
-  const shopOf = (s) => {
-    const sh = (s.pos_device_id && deviceShop.get(s.pos_device_id)) || storeShop(storeName.get(s.store_id) || '');
-    return SHOW[sh] || sh || '';
-  };
+  const sheetShopOf = (s) => (s.pos_device_id && deviceShop.get(s.pos_device_id)) || storeShop(storeName.get(s.store_id) || '') || '';
+  const shopOf = (s) => SHOW[sheetShopOf(s)] || sheetShopOf(s);
 
   // oldest first, so each shift can see the one before it on the same POS
   const all = (shifts || []).filter((s) => s.opened_at).sort((a, b) => Date.parse(a.opened_at) - Date.parse(b.opened_at));
@@ -43,7 +41,7 @@ function buildCash({ stores, devices, employees, shifts, from, to, storeShop, tz
     if (day < from || day > to) continue;
     const starting = num(s.starting_cash);
     rows.push({
-      day, shop: shopOf(s), pos: deviceName.get(s.pos_device_id) || '',
+      day, shop: shopOf(s), sheetShop: sheetShopOf(s), pos: deviceName.get(s.pos_device_id) || '',
       opened: localTime(s.opened_at, tz), openedBy: nameOf(s.opened_by_employee),
       closed: open ? '' : localTime(s.closed_at, tz),
       closedDay: open ? '' : localDate(s.closed_at, tz),
@@ -78,6 +76,34 @@ function buildCash({ stores, devices, employees, shifts, from, to, storeShop, tz
   return { from, to, summary, shifts: rows.map(({ at, ...r }) => r) };
 }
 
+// Finance drawer vs Loyverse: for each day before today and each shop whose shifts that day
+// are all closed, the shop's cash in Finance at the end of the day (Master Entry, every row up
+// to that day, as the dashboard adds it up) next to the last closing count. They should match
+// once the 06:00 import has run. master: rows from readMasterEntry.
+function drawerCheck(master, shifts, today) {
+  const byShop = new Map();
+  for (const r of master || []) {
+    if (!byShop.has(r.shop)) byShop.set(r.shop, []);
+    byShop.get(r.shop).push(r);
+  }
+  const groups = new Map();
+  for (const s of shifts) {
+    if (s.day >= today) continue;
+    const k = s.day + '|' + s.sheetShop;
+    if (!groups.has(k)) groups.set(k, []);
+    groups.get(k).push(s);
+  }
+  const out = [];
+  for (const list of groups.values()) {
+    if (list.some((s) => s.open)) continue;
+    const { day, shop, sheetShop } = list[0];
+    const counted = list.reduce((a, b) => (b.closedDay + b.closed > a.closedDay + a.closed ? b : a)).counted;
+    const finance = num((byShop.get(sheetShop) || []).filter((r) => r.date <= day).reduce((t, r) => t + r.cashIn - r.cashOut, 0));
+    out.push({ day, shop, finance, counted, gap: num(finance - counted) });
+  }
+  return out.sort((a, b) => (a.day !== b.day ? (a.day < b.day ? 1 : -1) : a.shop.localeCompare(b.shop)));
+}
+
 function checkRange(from, to) {
   const DAY = /^\d{4}-\d{2}-\d{2}$/;
   if (!DAY.test(from) || !DAY.test(to)) return 'Dates must be YYYY-MM-DD';
@@ -86,17 +112,19 @@ function checkRange(from, to) {
   return '';
 }
 
-async function cashShifts(storeShop, from, to) {
+async function cashShifts(storeShop, from, to, readMaster) {
   // Thai midnight = 17:00 UTC the day before; look back further for the opening check
   const min = new Date(Date.parse(`${addDays(from, -LOOK_BACK_DAYS)}T00:00:00+07:00`)).toISOString();
   const max = new Date(Date.parse(`${addDays(to, 1)}T00:00:00+07:00`)).toISOString();
-  const [stores, devices, employees, shifts] = await Promise.all([
+  const [master, stores, devices, employees, shifts] = await Promise.all([
+    readMaster ? readMaster().catch((err) => { console.error('Master Entry:', err.message); return null; }) : null,
     lvGetAll('/stores', 'stores'),
     lvGetAll('/pos_devices', 'pos_devices'),
     lvGetAll('/employees', 'employees'),
     lvGetAll('/shifts', 'shifts', { created_at_min: min, created_at_max: max }),
   ]);
-  return { ...buildCash({ stores, devices, employees, shifts, from, to, storeShop }), at: localTime(Date.now()) };
+  const r = buildCash({ stores, devices, employees, shifts, from, to, storeShop });
+  return { ...r, drawers: master ? drawerCheck(master, r.shifts, localDate(Date.now())) : null, at: localTime(Date.now()) };
 }
 
 function mockCash(from, to) {
@@ -110,7 +138,13 @@ function mockCash(from, to) {
     { day: d, shop: 'Nana', pos: 'BICASSO 3', opened: '13:34', openedBy: 'Sunil Khanal', closed: '', closedDay: '', closedBy: '', open: true,
       starting: 18268, cashSales: 1600, refunds: 0, paidIn: 0, paidOut: 0, expected: 19868, counted: null, diff: null, lastClose: 18268, startDiff: 0, moves: [] },
   ];
-  return { from, to, mock: true, at: '12:00', summary: { shifts: 3, open: 1, closeOff: 1, over: 0, short: -350, startOff: 1 }, shifts };
+  const y = addDays(to, -1);
+  const drawers = [
+    { day: y, shop: 'Bicasso 2', finance: 30036, counted: 30030, gap: 6 },
+    { day: y, shop: 'Burmelin', finance: 33211, counted: 34844, gap: -1633 },
+    { day: y, shop: 'Nana', finance: 19868, counted: 19868, gap: 0 },
+  ];
+  return { from, to, mock: true, at: '12:00', summary: { shifts: 3, open: 1, closeOff: 1, over: 0, short: -350, startOff: 1 }, shifts, drawers };
 }
 
-module.exports = { buildCash, cashShifts, mockCash, checkRange, MAX_DAYS };
+module.exports = { drawerCheck, buildCash, cashShifts, mockCash, checkRange, MAX_DAYS };

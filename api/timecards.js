@@ -8,7 +8,7 @@
 // GET  /api/timecards?cash=1&from=&to= — cash check per POS shift (starting, expected and
 //      counted cash), live from Loyverse (api/_cashshifts.js).
 // Saved in the Finance sheet, tab "Timecards". Owner login only.
-const { SHEET_ID, MOCK, getSheetsClient, checkPin } = require('./_google');
+const { SHEET_ID, MOCK, getSheetsClient, checkPin, readMasterEntry } = require('./_google');
 const { localDate } = require('./_loyverse');
 const { businessDay } = require('../finance/timecards');
 const { cashShifts, mockCash, checkRange } = require('./_cashshifts');
@@ -162,7 +162,7 @@ module.exports = async function handler(req, res) {
     if (bad) return res.status(400).json({ error: bad });
     if (MOCK) return res.json({ ok: true, ...mockCash(from, to) });
     try {
-      return res.json({ ok: true, ...(await cashShifts(shopFor, from, to)) });
+      return res.json({ ok: true, ...(await cashShifts(shopFor, from, to, async () => (await readMasterEntry(getSheetsClient())).rows)) });
     } catch (err) {
       console.error(err);
       return res.status(500).json({ error: 'Could not read Loyverse: ' + err.message });

@@ -446,6 +446,58 @@ function planMovements(shifts, storeShop, dates, accounts, cardRefunds, existing
   return { actions, warnings };
 }
 
+// Cash counts. Finance books Loyverse's sales and pay-outs, which is the cash Loyverse
+// *expects* in the drawer. Staff count the drawer when they close a shift and type the
+// starting cash when they open one. Any gap (counted ≠ expected, or starting cash ≠ the last
+// closing count on that POS) is booked as an Adjustment, so the Finance drawer stays equal to
+// what staff really counted (owner, 11 Dec 2026). Dated the day the shift opened. Only from
+// COUNT_FROM: earlier gaps were caught up once by hand.
+const COUNT_FROM = process.env.COUNT_FROM || '2026-12-11';
+function planCounts(shifts, storeShop, dates, existingRows, tz = TIMEZONE, from = COUNT_FROM) {
+  const shopOf = resolverOf(storeShop);
+  const fmt = (n) => '฿' + round2(n).toLocaleString('en-US');
+  const planned = [];
+  const lastCount = new Map(); // POS -> cash counted when it last closed
+  const all = (shifts || []).filter((s) => s.opened_at).sort((a, b) => Date.parse(a.opened_at) - Date.parse(b.opened_at));
+  for (const s of all) {
+    const pos = s.pos_device_id || s.store_id || '';
+    const before = lastCount.has(pos) ? lastCount.get(pos) : null;
+    if (s.closed_at) lastCount.set(pos, round2(num(s.actual_cash)));
+    const shop = shopOf(s);
+    const date = localDate(s.opened_at, tz);
+    if (!shop || !dates.has(date) || date < from) continue;
+    const starting = round2(num(s.starting_cash));
+    if (before !== null && starting !== before) {
+      const gap = round2(starting - before);
+      const time = localTime(s.opened_at, tz);
+      planned.push({ kind: 'movement', date, shop, time, category: 'Adjustment',
+        [gap > 0 ? 'cashIn' : 'cashOut']: Math.abs(gap),
+        note: `Starting cash ${fmt(starting)} is ${fmt(Math.abs(gap))} ${gap > 0 ? 'more' : 'less'} than the last closing count ${fmt(before)} · opened ${time}` });
+    }
+    if (s.closed_at) {
+      const counted = round2(num(s.actual_cash)), expected = round2(num(s.expected_cash));
+      const gap = round2(counted - expected);
+      if (gap !== 0) {
+        const time = localTime(s.closed_at, tz);
+        planned.push({ kind: 'movement', date, shop, time, category: 'Adjustment',
+          [gap > 0 ? 'cashIn' : 'cashOut']: Math.abs(gap),
+          note: `Cash count ${gap > 0 ? 'over' : 'short'} ${fmt(Math.abs(gap))} (counted ${fmt(counted)}, expected ${fmt(expected)}) · closed ${time}` });
+      }
+    }
+  }
+  // found again by day, shop and note, like pay-outs: a row corrected by hand is kept
+  const idOf = (x) => [x.date, x.shop, x.notes ?? x.note].join('|');
+  const existing = new Map();
+  for (const r of existingRows) if (r.enteredBy === TAG && r.category === 'Adjustment') existing.set(idOf(r), r);
+  const amountsOf = (x) => [round2(x.cashIn || 0), round2(x.cashOut || 0)].join('/');
+  return planned.map((p) => {
+    const found = existing.get(idOf(p));
+    if (!found) return { ...p, action: 'add' };
+    if (amountsOf(found) === amountsOf(p)) return { ...p, action: 'unchanged', row: found.row };
+    return { ...p, action: 'skip', row: found.row, kept: true, reason: `row ${found.row} was corrected by hand — kept as it is` };
+  });
+}
+
 // Card fees. The bank pays card sales in less its fee (one deposit a day, QR money comes in
 // whole), so each day the import also writes a "Card Fee" row with the estimated fee as Bank
 // Out. Bank then shows what actually arrives, the sale itself stays at full value, and the fee
@@ -529,4 +581,4 @@ function loyverseClash(existingRows, entries) {
   return null;
 }
 
-module.exports = { TAG, TIMEZONE, lvGetAll, lvPost, localDate, localTime, addDays, mapStores, mapDevices, shopResolver, neighbourAccounts, dailyTotals, cardReceipts, isQr, QR_TO_BANK_FROM, planSync, planMovements, planFees, FEE_CATEGORY, FEE_SHOPS, loyverseClash, payoutClash };
+module.exports = { planCounts, COUNT_FROM, TAG, TIMEZONE, lvGetAll, lvPost, localDate, localTime, addDays, mapStores, mapDevices, shopResolver, neighbourAccounts, dailyTotals, cardReceipts, isQr, QR_TO_BANK_FROM, planSync, planMovements, planFees, FEE_CATEGORY, FEE_SHOPS, loyverseClash, payoutClash };
