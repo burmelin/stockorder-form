@@ -364,7 +364,7 @@ const MAX_FEE_PCT = 3.15 * 1.07, MIN_FLAG_BAHT = 20;
 const fmt2 = (n) => (n < 0 ? '−฿' : '฿') + Math.abs(Number(n)).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const pct = (n) => (n == null ? '—' : `${n.toFixed(2)}%`);
 let BANK_DEPOSITS = {};
-let BANK_RATE = { rate: 2.89, days: 0 };   // replaced by the server's learned rate
+let BANK_RATE = { rate: 2.60, days: 0 };   // replaced by the server's learned rate
 let BANK_QR = new Map();      // date -> that day's QR / Scan receipts (each lands in the bank on its own)
 let BANK_SPLIT = new Map();   // date -> { card, qr } from the Loyverse receipts
 let BANK_SEQ = 0;
