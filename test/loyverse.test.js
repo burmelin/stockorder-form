@@ -144,3 +144,21 @@ test('Nana: QR goes to bank (no fee) from 13 Nov; cards stay neighbour credit; e
   const lines = cardReceipts(receipts, STORES, dates);
   assert.deepEqual(lines.map((l) => [l.number, l.amount, l.qr]), [['3-2', 400, 400], ['3-3', 200, 200]]);
 });
+
+test('Refresh during the day, then the 6 AM run: today is topped up, never booked twice', () => {
+  // 3 PM: Refresh imports the day so far
+  const mid = planSync([total(800, 500)], [], DAY);
+  assert.equal(mid[0].action, 'add');
+  const salesRow = sheetRow({ cashIn: 800, bankIn: 500, notes: `Loyverse · 3 receipts ${mid[0].stamp}` });
+  const shift = (moves) => [{ store_id: 's1', opened_at: AT, cash_movements: moves }];
+  const collect = { type: 'PAY_OUT', money_amount: 29000, comment: 'Collected by Sonu', created_at: AT };
+  const taxi = { type: 'PAY_OUT', money_amount: 300, comment: 'taxi', created_at: '2026-11-05T12:00:00.000Z' };
+  const midMoves = planMovements(shift([collect]), STORES, DATES, {}, new Map(), []).actions;
+  const payRows = midMoves.map((a, i) => ({ row: 70 + i, date: a.date, shop: a.shop, category: a.category, cashIn: 0, bankIn: 0, cashOut: a.cashOut, enteredBy: TAG, notes: a.note }));
+  // Next morning: more sales and one more pay-out after the Refresh
+  const [sale] = planSync([total(1500, 900)], [salesRow], DAY);
+  assert.equal(sale.action, 'update');
+  assert.equal(sale.row, 50);
+  const later = planMovements(shift([collect, taxi]), STORES, DATES, {}, new Map(), payRows).actions;
+  assert.deepEqual(later.map((a) => [a.cashOut, a.action]), [[29000, 'unchanged'], [300, 'add']]);
+});

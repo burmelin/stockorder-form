@@ -167,6 +167,7 @@ async function loadDashboard() {
     CREDIT = d.credit || [];
     // The Loyverse import only shows once LOYVERSE_TOKEN is set on the server.
     $('lvCard').hidden = !d.loyverse;
+    LOYVERSE_ON = !!d.loyverse;
     $('dSalesHint').textContent = d.loyverse ? 'only for shops not on Loyverse' : 'retail sale for the day';
     // With Loyverse on, drawer pay-outs/pay-ins import by themselves too.
     $('dCollectionHint').textContent = d.loyverse ? 'imported from Loyverse pay-outs' : 'cash taken to Palladium';
@@ -309,7 +310,40 @@ $('creditToggle').addEventListener('click', () => { showAllCustomers = !showAllC
 
 function esc(s) { const el = document.createElement('span'); el.textContent = s; return el.innerHTML; }
 
-$('refreshBtn').addEventListener('click', () => { TX = null; loadDashboard(); });
+// Refresh = pull today (and yesterday, for late receipts) from Loyverse into the sheet,
+// then reload. Same import as the 6 AM job: rows are updated in place, never doubled,
+// so the morning run just tops up today's rows with the final numbers.
+let LOYVERSE_ON = null;   // unknown until the first dashboard load
+let pulling = false;
+async function refreshAll() {
+  if (pulling) return;   // a second tap while saving could add the same rows twice
+  pulling = true;
+  const btn = $('refreshBtn');
+  btn.disabled = true; btn.classList.add('spinning');
+  try {
+    if (LOYVERSE_ON !== false) {
+      try {
+        const resp = await api('/api/loyverse-sync', { method: 'POST', body: JSON.stringify({ days: 2 }) });
+        const data = await resp.json();
+        if (resp.ok) {
+          const check = data.results.filter((p) => p.action === 'skip' && !p.kept).length + data.warnings.length;
+          if (check) showToast(`Loyverse: ${check} thing${check === 1 ? '' : 's'} to check, see Add, Day sheet, Check Loyverse`, 'error');
+          else showToast('Up to date with Loyverse ✓', 'success');
+        } else if (resp.status !== 400) {
+          showToast(`Could not get today from Loyverse: ${data.error || 'server error'}. Showing the sheet as it is.`, 'error');
+        }
+      } catch (err) {
+        showToast('Could not reach Loyverse. Showing the sheet as it is.', 'error');
+      }
+    }
+    TX = null;
+    await loadDashboard();
+  } finally {
+    pulling = false;
+    btn.disabled = false; btn.classList.remove('spinning');
+  }
+}
+$('refreshBtn').addEventListener('click', refreshAll);
 
 // ---- Bicasso bank sales: card / QR money from the Retail Sale rows (Bank In) of
 // Bicasso 1 and 2, for the dates picked. Defaults to this month so far. The bank's card
