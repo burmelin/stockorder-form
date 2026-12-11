@@ -1885,9 +1885,103 @@ $('reportSeg').addEventListener('click', (e) => {
   $('stPanel').hidden = b.dataset.report !== 'statement';
   $('bankCard').hidden = b.dataset.report !== 'bank';
   $('clockPanel').hidden = b.dataset.report !== 'clock';
+  $('cashPanel').hidden = b.dataset.report !== 'cash';
   if (b.dataset.report === 'bank') loadBankCard();
   if (b.dataset.report === 'clock') openClock();
+  if (b.dataset.report === 'cash') { if (!$('cashFrom').value) setCashRange('week'); else loadCash(); }
 });
+
+// ================= cash check (live from Loyverse) =================
+// Every POS shift (api/_cashshifts.js): counted cash at closing vs expected cash, and starting
+// cash vs the cash counted when that POS last closed. Anything that doesn't match is marked.
+let CASH = null;
+function setCashRange(kind) {
+  const now = new Date();
+  let from = now, to = now;
+  if (kind === 'yesterday') from = to = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1);
+  if (kind === 'week') from = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 6);
+  if (kind === 'month') from = new Date(now.getFullYear(), now.getMonth(), 1);
+  $('cashFrom').value = isoOf(from); $('cashTo').value = isoOf(to);
+  $('cashQuick').querySelectorAll('.chip').forEach((c) => c.classList.toggle('on', c.dataset.range === kind));
+  loadCash();
+}
+$('cashQuick').addEventListener('click', (e) => { const c = e.target.closest('[data-range]'); if (c) setCashRange(c.dataset.range); });
+['cashFrom', 'cashTo'].forEach((id) => $(id).addEventListener('change', () => {
+  $('cashQuick').querySelectorAll('.chip').forEach((c) => c.classList.remove('on'));
+  loadCash();
+}));
+$('cashRefresh').addEventListener('click', loadCash);
+$('cashOnlyOff').addEventListener('change', () => { if (CASH) $('cashDoc').innerHTML = cashHtml(CASH, $('cashOnlyOff').checked); });
+
+async function loadCash() {
+  const from = $('cashFrom').value, to = $('cashTo').value;
+  const state = $('cashState'), doc = $('cashDoc');
+  if (!from || !to) return;
+  state.classList.remove('error');
+  if (doc.innerHTML) { state.hidden = true; doc.classList.add('stale'); }
+  else { state.hidden = false; state.textContent = 'Loading…'; }
+  try {
+    const resp = await api(`/api/timecards?cash=1&from=${from}&to=${to}`);
+    const data = await resp.json();
+    if (!resp.ok) throw new Error(data.error || 'Server error');
+    CASH = data;
+    doc.innerHTML = cashHtml(data, $('cashOnlyOff').checked);
+    state.hidden = true;
+  } catch (err) {
+    state.hidden = false; state.classList.add('error'); state.textContent = 'Could not load: ' + err.message;
+  } finally {
+    doc.classList.remove('stale');
+  }
+}
+
+// ฿ with a + for more, − for less
+const bahtDiff = (v) => (v > 0 ? '+' : '') + baht(v);
+function cashShiftHtml(s) {
+  const line = (label, v, sign) => `<tr><td>${label}</td><td class="num">${v ? sign + Math.round(v).toLocaleString('en-US') : '–'}</td></tr>`;
+  const flag = (v, overWord, shortWord) => (v === 0 ? ' <span class="cash-ok">matches</span>'
+    : ` <span class="st-flag">${v > 0 ? overWord : shortWord} ${baht(Math.abs(v))}</span>`);
+  const moves = s.moves.length ? `<tr><td colspan="2" class="note">${s.moves.map((m) =>
+    `${esc(m.type)} ${baht(m.amount)}${m.note ? ' · ' + esc(m.note) : ''}${m.by ? ' · ' + esc(m.by) : ''}${m.time ? ' · ' + esc(m.time) : ''}`).join('<br>')}</td></tr>` : '';
+  const closed = s.open ? '<span class="st-flag open">still open</span>'
+    : `${esc(s.closed)}${s.closedDay && s.closedDay !== s.day ? ' <span class="note">(next day)</span>' : ''} ${esc(s.closedBy)}`;
+  const opening = s.lastClose === null ? '<span class="note">no earlier shift found</span>'
+    : `last closing count ${baht(s.lastClose)}${flag(s.startDiff, 'more', 'less')}`;
+  const closing = s.open ? '<span class="note">not counted yet</span>' : `${baht(s.counted)}${flag(s.diff, 'over', 'short')}`;
+  return `
+    <table class="st-list cash-shift">
+      <thead><tr><th colspan="2"><b>${esc(s.shop)}</b> <span class="note">${esc(s.pos)}</span><br>
+        <span class="note">Opened ${esc(s.opened)} ${esc(s.openedBy)} · Closed</span> ${closed}</th></tr></thead>
+      <tbody>
+        <tr><td><b>Starting cash</b> <span class="note">${opening}</span></td><td class="num"><b>${Math.round(s.starting).toLocaleString('en-US')}</b></td></tr>
+        ${line('Cash sales', s.cashSales, '+')}${line('Cash refunds', s.refunds, '−')}
+        ${line('Paid in', s.paidIn, '+')}${line('Paid out', s.paidOut, '−')}${moves}
+        <tr><td><b>Expected cash</b></td><td class="num"><b>${Math.round(s.expected).toLocaleString('en-US')}</b></td></tr>
+        <tr><td><b>Counted at closing</b></td><td class="num">${closing}</td></tr>
+      </tbody>
+    </table>`;
+}
+function cashHtml(r, onlyOff) {
+  const m = r.summary;
+  const off = (s) => (s.diff !== null && s.diff !== 0) || (s.startDiff !== null && s.startDiff !== 0);
+  const list = onlyOff ? r.shifts.filter(off) : r.shifts;
+  const days = [...new Set(list.map((s) => s.day))];
+  const body = days.length ? days.map((d) => `<h3>${longDate(d, true)}</h3>${list.filter((s) => s.day === d).map(cashShiftHtml).join('')}`).join('')
+    : `<p class="st-none">${onlyOff && r.shifts.length ? 'Every shift matches.' : 'No POS shifts on these days.'}</p>`;
+  const period = r.from === r.to ? longDate(r.from, true) : `${longDate(r.from)} – ${longDate(r.to)}`;
+  return `
+    <header class="st-head">
+      <div><div class="st-brand">Burmelin</div><h2>Cash check</h2><div class="st-period">${period} · updated ${esc(r.at || '')}</div></div>
+    </header>
+    <table class="st-list cash-sum"><tbody>
+      <tr><td>POS shifts</td><td class="num">${m.shifts}${m.open ? ` <span class="note">(${m.open} still open)</span>` : ''}</td></tr>
+      <tr><td>Closing count didn't match</td><td class="num">${m.closeOff ? `<span class="st-flag">${m.closeOff}</span>` : '<span class="cash-ok">none</span>'}</td></tr>
+      ${m.over ? `<tr><td>Cash over (more than expected)</td><td class="num">${bahtDiff(m.over)}</td></tr>` : ''}
+      ${m.short ? `<tr><td>Cash short (less than expected)</td><td class="num">${baht(m.short)}</td></tr>` : ''}
+      <tr><td>Starting cash didn't match last closing</td><td class="num">${m.startOff ? `<span class="st-flag">${m.startOff}</span>` : '<span class="cash-ok">none</span>'}</td></tr>
+    </tbody></table>
+    ${body}
+    <p class="st-foot">Expected cash = starting cash + cash sales − cash refunds + paid in − paid out (Loyverse). Starting cash should equal what was counted when that POS last closed: a gap means cash was taken out or added without a Paid out / Paid in, or a count was typed wrong. Card and QR sales are not in the drawer, so they are not here.</p>`;
+}
 
 // ================= clock in / out =================
 // Staff clock in and out on the Loyverse Time clock. Loyverse's API doesn't share those
