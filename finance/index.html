@@ -358,6 +358,7 @@
     <button type="button" data-report="statement" class="on">Statement</button>
     <button type="button" data-report="bank">Bicasso card sales</button>
     <button type="button" data-report="clock">Clock in/out</button>
+    <button type="button" data-report="cash">Cash check</button>
   </div>
 
   <div id="stPanel">
@@ -434,6 +435,29 @@
     <p id="clockState" class="load-state" hidden></p>
     <div class="stmt-scroll"><article id="clockDoc" class="stmt"></article></div>
   </section>
+
+  <section id="cashPanel" hidden>
+    <div class="card stmt-controls">
+      <p class="rule-hint">Live from Loyverse, every POS shift: the cash staff counted at closing vs the cash Loyverse expected, and the starting cash vs what was counted when that POS last closed.</p>
+      <div class="custom-range lv-range">
+        <input type="date" id="cashFrom" aria-label="From date">
+        <span>to</span>
+        <input type="date" id="cashTo" aria-label="To date">
+      </div>
+      <div class="stmt-quick chips" id="cashQuick">
+        <button type="button" class="chip" data-range="today">Today</button>
+        <button type="button" class="chip" data-range="yesterday">Yesterday</button>
+        <button type="button" class="chip" data-range="week">Last 7 days</button>
+        <button type="button" class="chip" data-range="month">This month</button>
+      </div>
+      <label class="rule-hint cash-only"><input type="checkbox" id="cashOnlyOff"> Show only shifts that don't match</label>
+      <div class="stmt-actions">
+        <button type="button" id="cashRefresh" class="save-btn">Refresh</button>
+      </div>
+    </div>
+    <p id="cashState" class="load-state" hidden></p>
+    <div class="stmt-scroll"><article id="cashDoc" class="stmt"></article></div>
+  </section>
 </main>
 
 <!-- ============ NAV ============ -->
@@ -450,6 +474,6 @@
 
 <script src="/finance/statement.js?v=8"></script>
 <script src="/finance/timecards.js?v=1"></script>
-<script src="/finance/app.js?v=13"></script>
+<script src="/finance/app.js?v=14"></script>
 </body>
 </html>

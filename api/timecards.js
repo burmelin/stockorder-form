@@ -5,10 +5,13 @@
 //        saved timecard from `from` to `to` is replaced by these, so uploading an overlapping
 //        week again (or one with timecards fixed in Back Office) never duplicates anything.
 // Loyverse's API has no timecards, so the owner exports them from Back Office and uploads.
+// GET  /api/timecards?cash=1&from=&to= — cash check per POS shift (starting, expected and
+//      counted cash), live from Loyverse (api/_cashshifts.js).
 // Saved in the Finance sheet, tab "Timecards". Owner login only.
 const { SHEET_ID, MOCK, getSheetsClient, checkPin } = require('./_google');
 const { localDate } = require('./_loyverse');
 const { businessDay } = require('../finance/timecards');
+const { cashShifts, mockCash, checkRange } = require('./_cashshifts');
 
 const STOCK_SHEET_ID = process.env.STOCK_SHEET_ID || '1RsicbmRnmQYRZJE37sydQ2sxMxIzQXfk5ke4aB6ATBM';
 
@@ -154,6 +157,17 @@ module.exports = async function handler(req, res) {
   const q = req.query || {};
   const to = String(q.to || localDate(Date.now()));
   const from = String(q.from || to);
+  if (q.cash) {
+    const bad = checkRange(from, to);
+    if (bad) return res.status(400).json({ error: bad });
+    if (MOCK) return res.json({ ok: true, ...mockCash(from, to) });
+    try {
+      return res.json({ ok: true, ...(await cashShifts(shopFor, from, to)) });
+    } catch (err) {
+      console.error(err);
+      return res.status(500).json({ error: 'Could not read Loyverse: ' + err.message });
+    }
+  }
   if (!DAY.test(from) || !DAY.test(to)) return res.status(400).json({ error: 'Dates must be YYYY-MM-DD' });
   const month = to.slice(0, 7);
   if (MOCK) {
