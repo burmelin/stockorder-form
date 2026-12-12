@@ -177,7 +177,7 @@ async function askOwner(token) {
 async function checkPin(req, res) {
   if (MOCK) return true;
   if (await isOwnerRequest(req)) return true;
-  res.status(401).json({ error: 'Owner login required', needOwner: true });
+  res.status(401).json({ error: 'Office login required', needOwner: true });
   return false;
 }
 

@@ -64,7 +64,7 @@ async function api(path, opts = {}) {
   const resp = await fetch(path, opts);
   if (resp.status === 401) {
     showOwnerGate();
-    throw new Error('Owner login required');
+    throw new Error('Office login required');
   }
   return resp;
 }

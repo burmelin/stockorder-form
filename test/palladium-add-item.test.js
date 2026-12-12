@@ -60,7 +60,7 @@ test('a new product is added at the bottom with its name, and every size is logg
   assert.equal(history.length, 3);
   const [, store, pid, col, sz, change, before, after, action, ref, by] = history[1];
   assert.deepEqual([store, pid, col, sz, change, before, after, action, ref, by],
-    ['Palladium', 'T9027C', 'White', '52', 3, 0, 3, 'New item', 'AD-test01 · came with T9027', 'Owner (Owner login)']);
+    ['Palladium', 'T9027C', 'White', '52', 3, 0, 3, 'New item', 'AD-test01 · came with T9027', 'Owner (Office login)']);
   assert.equal(history[2][7], 0);
   // the app reads it back like any other product
   const inv = ctx.getInventory();

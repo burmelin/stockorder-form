@@ -202,7 +202,7 @@ var PALLADIUM_PASS_ACTIONS = { sendInvoice: 1, deleteOrder: 1, editOrderItems: 1
 
 function loginLockKey(login)   { return 'loginfail:' + (SHARED_STOCK[login] ? SHARED_SHOP : login); }
 function loginLockTries(login) { return SHARED_STOCK[login] ? LOGIN_TRIES * 2 : LOGIN_TRIES; }
-function loginLockName(login)  { return SHARED_STOCK[login] ? SHARED_SHOP : login === 'Owner' ? 'the Owner login' : login; }
+function loginLockName(login)  { return SHARED_STOCK[login] ? SHARED_SHOP : login === 'Owner' ? 'the Office login' : login; }
 
 // The password a request types for a login: { login, password, isLogin }, or null when it
 // carries none (a phone with a token sends no password). isLogin: a login screen, where the
@@ -1586,7 +1586,7 @@ function palladiumRecount(b, lines, reason, note, countedBy, recountId) {
       sheet.getRange(row + 1, 6).setValue(l.now);
       changes.push({ store: 'Palladium', pid: l.pid, col: l.col, sz: l.sz, before: l.was, after: l.now });
     });
-    var login = isEmployee(b.auth) ? 'Palladium' : 'Owner';
+    var login = isEmployee(b.auth) ? 'Palladium' : 'Office';
     logHistory(ss, changes, 'Recount: ' + reason, recountId + (note ? ' · ' + note : ''), countedBy + ' (' + login + ' login)');
     SpreadsheetApp.flush();
     return { success: true, saved: changes.length };
@@ -1665,7 +1665,7 @@ function palladiumAddItem(b, pid, name, lines, note, countedBy, addId) {
     range.setNumberFormat('@');                                    // keep "01" or "048" as typed
     sheet.getRange(lastUsed + 1, 6, rows.length, 1).setNumberFormat('0');
     range.setValues(rows);
-    var login = isEmployee(b.auth) ? 'Palladium' : 'Owner';
+    var login = isEmployee(b.auth) ? 'Palladium' : 'Office';
     logHistory(ss, lines.map(function(l) {
       return { store: 'Palladium', pid: pid, col: l.col, sz: l.sz, before: 0, after: l.qty, force: true };   // 0 pcs too
     }), isNew ? 'New item' : 'New colour/size', addId + (note ? ' · ' + note : ''), countedBy + ' (' + login + ' login)');
@@ -2010,18 +2010,18 @@ function leaveSignIn(b, staffId, pin) {
   pin = String(pin == null ? '' : pin);
   var cache = CacheService.getScriptCache(), failKey = 'leavepin:' + staffId;
   var fails = parseInt(cache.get(failKey)) || 0;
-  if (fails >= PIN_TRIES) return { success: false, error: 'Too many wrong PINs. Wait 10 minutes, or ask the owner.' };
+  if (fails >= PIN_TRIES) return { success: false, error: 'Too many wrong PINs. Wait 10 minutes, or ask the office.' };
   var lock = LockService.getScriptLock();
   try { lock.waitLock(25000); } catch (e) { return { success: false, error: 'Server busy — please try again.' }; }
   var s;
   try {
     var ss = SpreadsheetApp.getActiveSpreadsheet(), sh = ss.getSheetByName(STAFF_SHEET);
     s = readStaffRows(ss, sh).filter(function(x) { return x.id === staffId; })[0];
-    if (!s) return { success: false, error: 'Name not found. Ask the owner to check the Staff tab.' };
-    if (!worksAt(s, b)) return { success: false, error: s.name + ' is not on the ' + loginLabel(b) + ' staff list. Ask the owner to check "Works at" in the Staff tab.' };
+    if (!s) return { success: false, error: 'Name not found. Ask the office to check the Staff tab.' };
+    if (!worksAt(s, b)) return { success: false, error: s.name + ' is not on the ' + loginLabel(b) + ' staff list. Ask the office to check "Works at" in the Staff tab.' };
     var ok = false;
     if (s.newPin && pin === s.newPin) {                    // first use of a PIN typed in the sheet
-      if (pin.length < PIN_MIN) return { success: false, error: 'The PIN in the sheet needs at least ' + PIN_MIN + ' characters. Ask the owner.' };
+      if (pin.length < PIN_MIN) return { success: false, error: 'The PIN in the sheet needs at least ' + PIN_MIN + ' characters. Ask the office.' };
       if (s.cols.hash < 0 || s.cols.salt < 0) return { success: false, error: 'The Staff tab needs "Password hash" and "Password salt" columns.' };
       s.salt = Utilities.getUuid(); s.hash = hashPin(s.salt, pin);
       sh.getRange(s.row, s.cols.hash + 1).setValue(s.hash);
@@ -2034,7 +2034,7 @@ function leaveSignIn(b, staffId, pin) {
     }
     if (!ok) {
       cache.put(failKey, String(fails + 1), 600);
-      return { success: false, error: s.hash || s.newPin ? 'Wrong PIN.' : 'You have no PIN yet. Ask the owner to type one in the Staff tab.' };
+      return { success: false, error: s.hash || s.newPin ? 'Wrong PIN.' : 'You have no PIN yet. Ask the office to type one in the Staff tab.' };
     }
   } finally { lock.releaseLock(); }
   cache.remove(failKey);
@@ -2152,7 +2152,7 @@ function leaveCancel(b, requestId) {
     if (who.error) return who.error;
     var rows = readLeave(ss).filter(function(l) { return l.id === String(requestId) && l.staffId === who.staff.id; });
     if (!rows.length) return { success: false, error: 'Request not found.' };
-    if (rows[0].status !== 'Pending') return { success: false, error: 'Only a request still waiting can be cancelled. Ask the owner.' };
+    if (rows[0].status !== 'Pending') return { success: false, error: 'Only a request still waiting can be cancelled. Ask the office.' };
     var sh = ss.getSheetByName(LEAVE_SHEET);
     rows.forEach(function(l) { sh.getRange(l.row, 8).setValue('Cancelled'); });
     SpreadsheetApp.flush();
