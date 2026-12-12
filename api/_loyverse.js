@@ -306,6 +306,16 @@ function rowIdOf(r) {
 }
 // Older pay-out/count rows have no mark yet; they are found by day, shop and note.
 const legacyKeyOf = (x) => `L|${x.date}|${x.shop}|${x.notes ?? x.note}`;
+// The mark to write into column O when a Finance edit changes a Loyverse row that has no
+// mark yet (written before the mark existed, and not yet marked by an import). Without it the
+// edit (Entered By "App", maybe a new note) would hide the row from the import, which would
+// add the money a second time. Sales/credit/fee rows get their real mark; older pay-out and
+// count rows get their old key ("L|day|shop|note"), which the import finds and later swaps
+// for the real mark. null = nothing to write.
+function markForEdit(r) {
+  if (!r || r.lvId || r.enteredBy !== TAG) return null;
+  return rowIdOf(r) || legacyKeyOf(r);
+}
 function idIndex(rows) {
   const m = new Map();
   for (const r of rows) {
@@ -521,7 +531,7 @@ function planMovements(shifts, storeShop, dates, accounts, cardRefunds, existing
   for (const p of planned) {
     p.legacy = legacyKeyOf(p);
     if (p.action) continue;
-    p.found = (byId.get(p.lvId) || [])[0] || (legacy.get(p.legacy) || []).shift() || null;
+    p.found = (byId.get(p.lvId) || [])[0] || (legacy.get(p.legacy) || []).shift() || (byId.get(p.legacy) || [])[0] || null;
   }
 
   // Rows typed by hand for the same shop-day are matched one to one by amount: a hand row with
@@ -618,7 +628,7 @@ function planCounts(shifts, storeShop, dates, existingRows, tz = TIMEZONE, from 
   const amountsOf = (x) => [round2(x.cashIn || 0), round2(x.cashOut || 0)].join('/');
   return planned.map((p) => {
     p.legacy = legacyKeyOf(p);
-    const found = (byId.get(p.lvId) || [])[0] || existing.get(p.legacy);
+    const found = (byId.get(p.lvId) || [])[0] || existing.get(p.legacy) || (byId.get(p.legacy) || [])[0];
     if (!found) return { ...p, action: 'add' };
     if (isEdited(found)) return editedSkip(p, found, 'a cash count');
     if (amountsOf(found) === amountsOf(p)) return { ...p, action: 'unchanged', row: found.row };
@@ -711,4 +721,4 @@ function loyverseClash(existingRows, entries) {
   return null;
 }
 
-module.exports = { ID_COL, DELETED_TAB, isImported, rowIdOf, deletedKeys, dropDeleted, deletedEntry, planCounts, COUNT_FROM, TAG, TIMEZONE, lvGetAll, lvPost, localDate, localTime, addDays, mapStores, mapDevices, shopResolver, neighbourAccounts, dailyTotals, cardReceipts, isQr, isCard, classifyMovement, QR_TO_BANK_FROM, planSync, planMovements, planFees, FEE_CATEGORY, FEE_SHOPS, loyverseClash, payoutClash };
+module.exports = { markForEdit, legacyKeyOf, ID_COL, DELETED_TAB, isImported, rowIdOf, deletedKeys, dropDeleted, deletedEntry, planCounts, COUNT_FROM, TAG, TIMEZONE, lvGetAll, lvPost, localDate, localTime, addDays, mapStores, mapDevices, shopResolver, neighbourAccounts, dailyTotals, cardReceipts, isQr, isCard, classifyMovement, QR_TO_BANK_FROM, planSync, planMovements, planFees, FEE_CATEGORY, FEE_SHOPS, loyverseClash, payoutClash };
