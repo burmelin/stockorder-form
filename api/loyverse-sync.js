@@ -134,10 +134,12 @@ module.exports = async function handler(req, res) {
     const storeName = new Map(stores.map((st) => [st.id, st.name]));
     const tills = devices.map((d) => ({ name: d.name, store: storeName.get(d.store_id) || '', shop: shopOf(d) || '' }));
     const plan = dropDeleted([...planSync(totals, existing, addDays(today, -1)), ...moves.actions, ...planCounts(shifts, shopOf, dates, existing), ...planFees(totals, existing, feeRate)], deleted);
-    // Loyverse rows written before the mark existed get it now (column O only, nothing else)
+    // Loyverse rows written before the mark existed get it now (column O only, nothing else);
+    // so do older rows a Finance edit gave a stand-in mark ("L|day|shop|note")
+    const needsMark = (r, id) => (r.enteredBy === TAG && !r.lvId) || (r.lvId.startsWith('L|') && r.lvId !== id);
     const byRow = new Map(existing.map((r) => [r.row, r]));
     const marks = plan.filter((p) => p.lvId && p.row && (p.action === 'unchanged' || p.action === 'skip')
-      && byRow.get(p.row) && byRow.get(p.row).enteredBy === TAG && !byRow.get(p.row).lvId);
+      && byRow.get(p.row) && needsMark(byRow.get(p.row), p.lvId));
 
     // Receipts from stores we couldn't map, so the user knows money is being left out.
     const unmatchedCounts = unmatched.map((u) => {
