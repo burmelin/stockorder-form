@@ -1885,10 +1885,21 @@ function cashFetch(method, body) {
 }
 function cashBaht(n) { return (n < 0 ? '−฿' : '฿') + Math.abs(Math.round(n)).toLocaleString('en-US'); }
 function cashDay(iso) { var d = new Date(iso + 'T00:00'); return d.toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' }); }
+// A sale whose pieces are off stock but whose money isn't saved yet is kept on the phone, so
+// closing the app or losing signal can't lose its money (audit 12 Dec 2026, problem 10): the
+// next time Cash opens, the sale comes back with "Save the money again".
+var PENDING_SALE_KEY = 'bm_pending_sale';
+function pendingSaleKeep(S) { try { if (S) localStorage.setItem(PENDING_SALE_KEY, JSON.stringify(S)); else localStorage.removeItem(PENDING_SALE_KEY); } catch (e) {} }
+function pendingSaleGet() { try { var v = JSON.parse(localStorage.getItem(PENDING_SALE_KEY) || 'null'); return v && v.stockDone && v.saleId && v.lines && v.lines.length ? v : null; } catch (e) { return null; } }
 function palShowCash() {
   var el = document.getElementById('cash-content');
   if (!CASH_DATA) el.innerHTML = '<p class="cd-msg">Loading…</p>';
-  cashFetch('GET').then(function(d) { CASH_DATA = d; palRenderCash(); })
+  var pending = !(SALE && SALE.stockDone) && pendingSaleGet();
+  if (pending) { SALE = pending; CASH_KIND = 'sale'; }
+  cashFetch('GET').then(function(d) {
+    CASH_DATA = d;
+    palRenderCash(pending ? 'A sale took ' + salePcsOf(pending) + ' pc off stock but its money is not saved yet. Tap “Save the money again”.' : undefined);
+  })
     .catch(function(e) { el.innerHTML = '<p class="cd-msg">Could not load: ' + lvEsc(e.message) + '</p>'; });
 }
 // A sale = a basket of one or more lines. Each line: product → colour → size (tapped from
@@ -2076,6 +2087,8 @@ function palSaveCash() {
   if (!(amount > 0)) { alert('Type the amount'); return; }
   var office = CASH_KIND === 'office';
   if (!office && !note) { alert('Write what the money was for'); return; }
+  // a big expense: check for an extra or missing 0 before saving (audit 12 Dec 2026)
+  if (!office && amount >= 5000 && !confirm('Expense ' + cashBaht(amount) + ' for “' + note + '”.\n\nThis is a big amount. Is it right? Check for an extra or missing 0.')) return;
   var btn = document.getElementById('cd-save'), label = btn.textContent;
   btn.disabled = true; btn.textContent = 'Saving…';
   var body = office ? { kind: 'collection', amount: amount, who: note } : { kind: 'expense', amount: amount, note: note };
@@ -2101,7 +2114,7 @@ function palSaveSale() {
       var inv = palInventory();
       S.lines.forEach(function(l) { if (inv && inv[l.pid] && inv[l.pid][l.col]) inv[l.pid][l.col][l.sz] = Math.max(0, (parseInt(inv[l.pid][l.col][l.sz]) || 0) - l.qty); });
       if (STOCK_DATA) cacheSet('palinv', STOCK_DATA);
-      CASH_KIND = ''; SALE = null;
+      CASH_KIND = ''; SALE = null; pendingSaleKeep(null);
       var how = S.pay === 'cash' ? 'cash in drawer' : S.pay === 'bank' ? 'paid to bank' : who + ' owes it';
       return cashFetch('GET').then(function(d) { CASH_DATA = d; palRenderCash('Sale saved: ' + cashBaht(total) + ' (' + how + '), ' + salePcsOf(S) + ' pc taken off stock'); });
     }).catch(fail);
@@ -2110,7 +2123,7 @@ function palSaveSale() {
   var items = S.lines.map(function(l) { return { pid: l.pid, col: l.col.replace(/^Color /, ''), sz: l.sz, qty: l.qty }; });
   google.script.run.withSuccessHandler(function(r) {
     if (!r || !r.success) return fail((r && r.error) || 'Stock not changed');
-    S.stockDone = true; saveMoney();
+    S.stockDone = true; pendingSaleKeep(S); saveMoney();
   }).withFailureHandler(function() { fail('Connection error. Nothing was taken off stock, try again.'); })
     .palladiumSell(items, S.saleId);
 }

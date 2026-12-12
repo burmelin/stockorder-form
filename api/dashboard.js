@@ -1,8 +1,38 @@
 // GET /api/dashboard — live totals computed from the Master Entry tab.
 // Mirrors the spreadsheet's own Dashboard formulas exactly.
-const { lastSync, SHEET_ID, MOCK, MOCK_CUSTOMER_SHOPS, getSheetsClient, checkPin, serialToDate, num, customerShopMap } = require('./_google');
+const { askScript, readMasterEntry, lastSync, SHEET_ID, MOCK, MOCK_CUSTOMER_SHOPS, getSheetsClient, checkPin, serialToDate, num, customerShopMap } = require('./_google');
+
+const { needsList } = require('./_needs');
 
 const COLLECTION = 'Collection (to Palladium)';
+
+// GET /api/dashboard?needs=1 — the "Needs you" list on Home (see _needs.js). Its own request,
+// because asking the Stock sheet takes a few seconds and Home shouldn't wait for it.
+async function needsYou(req, res) {
+  if (MOCK) {
+    // sample mode (no Google key, on a computer): a made-up list so the card can be seen
+    const ago = (min) => new Date(Date.now() - min * 60000).toISOString();
+    return res.json({ mock: true, items: needsList({
+      deliveries: [{ orderId: 'ORD-1712', shop: 'Burmelin', done: ago(95), pcs: 24, status: 'Failed: Loyverse did not answer', problem: 'failed' }],
+      transfers: [{ id: 'T1', from: 'Nana', to: 'Burmelin', sent: ago(40), pcs: 3, status: 'Moving 12/12 13:20', problem: 'stuck' }],
+      sales: [{ ref: 'PSsample01', when: ago(180), pcs: 2, items: ['T9027 3/50 ×2'] }],
+    }, []) });
+  }
+  try {
+    const [script, master] = await Promise.all([
+      askScript('ownerNeedsYou', { token: String(req.headers['x-owner-token'] || '').trim() }),
+      readMasterEntry(getSheetsClient()),
+    ]);
+    if (!script || script.success !== true) {
+      // an Apps Script from before this list (it is deployed by itself after a merge)
+      return res.json({ items: [], note: (script && script.error) || 'The stock list could not be read' });
+    }
+    return res.json({ items: needsList(script, master.rows) });
+  } catch (err) {
+    console.error(err);
+    return res.status(500).json({ error: 'Could not check: ' + err.message });
+  }
+}
 
 // Days without a payment before a credit customer shows as overdue. Accounts kept at a
 // shop other than Palladium (Nana's neighbour-card account) are settled weekly, not monthly.
@@ -11,6 +41,7 @@ const overdueDays = (shop) => (shop && shop !== 'Palladium' ? 7 : 30);
 module.exports = async function handler(req, res) {
   if (!(await checkPin(req, res))) return;
 
+  if (req.query && req.query.needs) return needsYou(req, res);
   if (MOCK) return res.json(mockData());
 
   try {

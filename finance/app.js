@@ -107,6 +107,18 @@ async function saveJSON(path, method, body) {
 // ---- formatting ----
 const fmt = (n) => '฿' + Math.round(n).toLocaleString('en-US');
 
+// Big expenses: one of ฿5,000 or more asks "is the amount right?" before saving, to catch an
+// extra or missing 0 (audit 12 Dec 2026). Expense = a category the sheet's Lists tab marks
+// "Expense" (Rent, Salary, Other Expense, Home Expenses…). Returns false if the owner says no.
+const BIG_EXPENSE = 5000;
+function confirmBigExpenses(rows) {
+  const isExpense = (c) => ((LISTS && LISTS.categories) || []).some((x) => x.name === c && x.type === 'Expense');
+  const big = rows.filter((r) => isExpense(r.category) && (Number(r.cashOut) || 0) + (Number(r.bankOut) || 0) >= BIG_EXPENSE);
+  if (!big.length) return true;
+  const lines = big.map((r) => `${r.category}: ${fmt((Number(r.cashOut) || 0) + (Number(r.bankOut) || 0))}${r.notes ? ` (${r.notes})` : ''}`);
+  return confirm(`${lines.join('\n')}\n\nThis is a big amount. Is it right? Check for an extra or missing 0.\n\nOK = save, Cancel = go back and fix it.`);
+}
+
 // ---- tabs: Home · Add (day sheet / one-off entry) · Staff · Reports ----
 const PAGES = ['dashboard', 'daily', 'record', 'detail', 'commission', 'statement'];
 function showPage(id) {
@@ -175,6 +187,7 @@ async function loadDashboard() {
     $('dNeighbourHint').textContent = d.loyverse ? "imported from Loyverse 'Card' pay-ins" : 'cash for earlier card sales';
     renderDashboard(d);
     renderSyncStatus(d);
+    loadNeeds();
     populateForm();
     initBankCard();
     refreshSavedDots();
@@ -204,6 +217,7 @@ $('homeKinds').addEventListener('click', (e) => {
 $('homeSave').addEventListener('click', async () => {
   const amount = Math.round(parseFloat($('homeAmount').value) || 0);
   if (!(amount > 0)) return showToast('Type the amount', 'error', 'homeToast');
+  if (!confirmBigExpenses([{ category: 'Home Expenses', cashOut: amount, notes: HOME_KIND }])) return;
   const btn = $('homeSave');
   btn.disabled = true;
   try {
@@ -278,6 +292,22 @@ function renderSyncStatus(d) {
   el.textContent = text;
 }
 
+// "Needs you" on Home: deliveries or shop moves that didn't reach Loyverse, and Palladium
+// sales whose money was never saved (see api/_needs.js). Loaded after Home, because asking
+// the Stock sheet takes a few seconds; hidden when there is nothing.
+async function loadNeeds() {
+  try {
+    const resp = await api('/api/dashboard?needs=1');
+    if (!resp.ok) return;
+    const d = await resp.json();
+    const items = d.items || [];
+    $('needsCard').hidden = !items.length;
+    $('needsCount').textContent = items.length ? `${items.length} thing${items.length === 1 ? '' : 's'}` : '';
+    $('needsList').innerHTML = items.map((x) => `
+      <li><b>${esc(x.title)}</b><span class="detail">${esc(x.detail)}</span><span class="what">${esc(x.what)}</span></li>`).join('');
+  } catch (e) { /* offline: Home still works without the list */ }
+}
+
 // Credit customers: the overdue ones with the most money owed first, three on Home until
 // "All customers" is tapped.
 function renderCredit() {
@@ -331,6 +361,8 @@ async function refreshAll() {
           const check = data.results.filter((p) => p.action === 'skip' && !p.kept).length + data.warnings.length;
           if (check) showToast(`Loyverse: ${check} thing${check === 1 ? '' : 's'} to check, see Add, Day sheet, Check Loyverse`, 'error');
           else showToast('Up to date with Loyverse ✓', 'success');
+        } else if (resp.status === 409 && data.busy) {
+          showToast(data.error, 'error');
         } else if (resp.status !== 400) {
           showToast(`Could not get today from Loyverse: ${data.error || 'server error'}. Showing the sheet as it is.`, 'error');
         }
@@ -919,6 +951,10 @@ $('txForm').addEventListener('submit', async (e) => {
 
   const isEdit = editingRow !== null;
   if (isEdit) { body.row = editingRow; body.original = originalOf(editingTx); }
+  // ask about a big expense when it is new or its amount was changed
+  const sameAmount = isEdit && editingTx && (Number(editingTx.cashOut) || 0) === (Number(body.cashOut) || 0)
+    && (Number(editingTx.bankOut) || 0) === (Number(body.bankOut) || 0);
+  if (!sameAmount && !confirmBigExpenses([body])) return;
 
   const btn = $('saveBtn');
   btn.disabled = true; btn.textContent = isEdit ? 'Updating…' : 'Saving…';
@@ -1209,6 +1245,7 @@ $('dailySaveBtn').addEventListener('click', async () => {
     });
   });
   if (!rows.length) return showToast('Enter a sale, collection or expense', 'error', 'dailyToast');
+  if (!confirmBigExpenses(rows)) return;
 
   const btn = $('dailySaveBtn');
   btn.disabled = true; btn.textContent = 'Saving…';

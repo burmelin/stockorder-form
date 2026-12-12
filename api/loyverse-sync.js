@@ -19,7 +19,7 @@
 // updated in place on the next run, never duplicated. A Loyverse row someone corrected
 // by hand in the sheet is kept as it is (see planSync / planMovements). Vercel Cron calls it daily
 // (see vercel.json) with "Authorization: Bearer $CRON_SECRET".
-const { verifyWritten, logSync, SHEET_ID, MOCK, MOCK_CUSTOMER_SHOPS, getSheetsClient, currentPin, checkPin, readMasterEntry, sheetFullError, customerShopMap } = require('./_google');
+const { takeImportLock, releaseImportLock, verifyWritten, logSync, SHEET_ID, MOCK, MOCK_CUSTOMER_SHOPS, getSheetsClient, currentPin, checkPin, readMasterEntry, sheetFullError, customerShopMap } = require('./_google');
 const { TAG, ID_COL, DELETED_TAB, deletedKeys, dropDeleted, TIMEZONE, lvGetAll, localDate, addDays, mapStores, mapDevices, shopResolver, neighbourAccounts, dailyTotals, planSync, planMovements, planFees, planCounts } = require('./_loyverse');
 const { DEPOSITS_TAB, depositsFromRows, learnedRate } = require('./_cardfees');
 
@@ -60,6 +60,28 @@ module.exports = async function handler(req, res) {
 
   const dates = new Set();
   for (let d = from; d <= to; d = addDays(d, 1)) dates.add(d);
+
+  // One import at a time (see takeImportLock). A test run (dryRun) writes nothing, so it
+  // doesn't wait. The 6 AM job waits up to 25 seconds for a Refresh to finish; a Refresh
+  // or Check Loyverse that finds another import running stops and says so.
+  let lock = null;
+  if (!MOCK && !dryRun) {
+    try {
+      lock = await takeImportLock(getSheetsClient(), isCron ? 'Daily 6 AM import' : 'Refresh / Check Loyverse', { waitMs: isCron ? 25000 : 0 });
+    } catch (err) {
+      return res.status(500).json({ error: 'Could not start the import: ' + err.message });
+    }
+    if (lock.busy) {
+      if (isCron) await logSync(getSheetsClient(), { ok: false, dates: from === to ? from : `${from} to ${to}`, message: `skipped: another import was running (${lock.who}); tap Refresh to catch up` });
+      return res.status(409).json({ busy: true, error: `Another Loyverse import is running right now (${lock.who || 'started a moment ago'}). Wait a minute, then try again.` });
+    }
+  }
+
+  // Lets the next import run before answering (after the answer, Vercel may stop this run).
+  const send = async (code, body) => {
+    if (lock && !lock.busy) { await releaseImportLock(getSheetsClient(), lock); lock = null; }
+    return res.status(code).json(body);
+  };
 
   try {
     let sheets = null, existing = [], nextRow = 2, lastRow = Infinity, sheetShops = MOCK_SHOPS, accounts = neighbourAccounts(MOCK_CUSTOMER_SHOPS);
@@ -132,12 +154,20 @@ module.exports = async function handler(req, res) {
       added: dryRun ? 0 : toAdd.length, updated: dryRun ? 0 : toUpdate.length,
     };
     const datesText = from === to ? from : `${from} to ${to}`;
-    const kept = plan.filter((p) => p.action === 'skip').length;
-    const summary = [kept ? `${kept} left for you to check` : '', warnings.length ? `${warnings.length} warning${warnings.length === 1 ? '' : 's'}` : ''].filter(Boolean).join(', ');
-    if (dryRun || MOCK) return res.json(result);
+    // Only what really needs a look: rows kept on purpose (typed or corrected by hand) are
+    // normal and not counted (audit problem 13); flagged rows (a big pay-out booked as
+    // Other Expense, a pay-in with no known reason) are (problem 12).
+    const toCheck = plan.filter((p) => p.action === 'skip' && !p.kept).length;
+    const flagged = plan.filter((p) => p.action === 'add' && p.review).length;
+    const summary = [
+      toCheck ? `${toCheck} left for you to check` : '',
+      flagged ? `${flagged} new row${flagged === 1 ? '' : 's'} to look at` : '',
+      warnings.length ? `${warnings.length} warning${warnings.length === 1 ? '' : 's'}` : '',
+    ].filter(Boolean).join(', ');
+    if (dryRun || MOCK) return send(200, result);
     if (!toAdd.length && !toUpdate.length && !marks.length) {
       await logSync(sheets, { ok: true, dates: datesText, message: summary || 'nothing new' });
-      return res.json(result);
+      return send(200, result);
     }
 
     const credit = (p) => p.kind === 'credit';
@@ -165,7 +195,7 @@ module.exports = async function handler(req, res) {
     ], p);
 
     const endRow = nextRow + toAdd.length - 1;
-    if (toAdd.length && endRow > lastRow) return res.status(500).json({ error: sheetFullError(lastRow) });
+    if (toAdd.length && endRow > lastRow) return send(500, { error: sheetFullError(lastRow) });
 
     const data = toUpdate.map((p) => ({ range: `'Master Entry'!A${p.row}:O${p.row}`, values: [rowFor(p)] }));
     if (toAdd.length) data.push({ range: `'Master Entry'!A${nextRow}:O${endRow}`, values: toAdd.map(rowFor) });
@@ -183,12 +213,14 @@ module.exports = async function handler(req, res) {
 
     await logSync(sheets, { ok: true, dates: datesText, added: toAdd.length, updated: toUpdate.length, message: summary });
     console.log(`loyverse-sync ${from}..${to}: added ${toAdd.length}, updated ${toUpdate.length}, skipped ${plan.filter((p) => p.action === 'skip').length}`);
-    res.json(result);
+    return send(200, result);
   } catch (err) {
     console.error(err);
     if (!MOCK && !dryRun) {
       try { await logSync(getSheetsClient(), { ok: false, dates: from === to ? from : `${from} to ${to}`, message: err.message }); } catch (e) { /* the key itself is broken */ }
     }
-    res.status(500).json({ error: 'Loyverse sync failed: ' + err.message });
+    return send(500, { error: 'Loyverse sync failed: ' + err.message });
+  } finally {
+    if (lock && !lock.busy) await releaseImportLock(getSheetsClient(), lock);
   }
 };
