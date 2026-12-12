@@ -72,7 +72,7 @@ function planRow(b, rows, day, by) {
   const [y, m, d] = day.split('-').map(Number);
   const date = `${m}/${d}/${y}`;
   const enteredBy = by === 'Owner' ? 'App' : BY;
-  const row = (customer, category, f, g, h, j, notes) => [date, DRAWER, customer, category, null, f || '', g || '', h || '', '', j || '', enteredBy, notes];
+  const row = (customer, category, f, g, h, j, notes) => [date, DRAWER, customer, category, null, f || '', g || '', h || '', '', j || '', enteredBy, notes, null, null, '']; // O: no Loyverse ID
 
   if (b.kind === 'expense') {
     const amount = Math.round(num(b.amount) * 100) / 100;
@@ -146,7 +146,7 @@ module.exports = async function handler(req, res) {
       if (nextRow > lastRow) return res.status(500).json({ error: sheetFullError(lastRow) });
       const values = [plan.values];
       await sheets.spreadsheets.values.update({
-        spreadsheetId: SHEET_ID, range: `'Master Entry'!A${nextRow}:L${nextRow}`,
+        spreadsheetId: SHEET_ID, range: `'Master Entry'!A${nextRow}:O${nextRow}`,
         valueInputOption: 'USER_ENTERED', requestBody: { values },
       });
       const lost = await verifyWritten(sheets, nextRow, values);

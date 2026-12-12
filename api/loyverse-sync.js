@@ -12,16 +12,19 @@
 //   ?days=N            how many days back from `date` (default 2 = yesterday + today, max 31;
 //                      the daily job looks back 7 days, so a night it failed is caught up)
 //   ?dryRun=1          report what would be written without touching the sheet
+// Saving only reaches back SAVE_BACK_DAYS (7, the daily job's window): older pay-out notes
+// were edited by hand and would no longer be recognised. A dry run can look further back.
 //
 // Safe to run any number of times: rows are tagged "Loyverse" in Entered By and are
 // updated in place on the next run, never duplicated. A Loyverse row someone corrected
 // by hand in the sheet is kept as it is (see planSync / planMovements). Vercel Cron calls it daily
 // (see vercel.json) with "Authorization: Bearer $CRON_SECRET".
 const { verifyWritten, logSync, SHEET_ID, MOCK, MOCK_CUSTOMER_SHOPS, getSheetsClient, currentPin, checkPin, readMasterEntry, sheetFullError, customerShopMap } = require('./_google');
-const { TAG, TIMEZONE, lvGetAll, localDate, addDays, mapStores, mapDevices, shopResolver, neighbourAccounts, dailyTotals, planSync, planMovements, planFees, planCounts } = require('./_loyverse');
+const { TAG, ID_COL, DELETED_TAB, deletedKeys, dropDeleted, TIMEZONE, lvGetAll, localDate, addDays, mapStores, mapDevices, shopResolver, neighbourAccounts, dailyTotals, planSync, planMovements, planFees, planCounts } = require('./_loyverse');
 const { DEPOSITS_TAB, depositsFromRows, learnedRate } = require('./_cardfees');
 
 const MOCK_SHOPS = ['Palladium', 'Bicasso 1', 'Bicasso 2', 'Nana', 'Burmelin'];
+const SAVE_BACK_DAYS = 7;
 
 async function authorized(req, res) {
   const secret = process.env.CRON_SECRET;
@@ -49,20 +52,30 @@ module.exports = async function handler(req, res) {
   const from = addDays(to, -(days - 1));
   const dryRun = q.dryRun === true || q.dryRun === '1' || q.dryRun === 'true';
 
+  const earliest = addDays(today, -SAVE_BACK_DAYS);
+  if (!dryRun && from < earliest) {
+    const dm = (iso) => `${+iso.slice(8, 10)}/${+iso.slice(5, 7)}`;
+    return res.status(400).json({ error: `Loyverse can save only the last ${SAVE_BACK_DAYS} days (from ${dm(earliest)}). For older days use Check only, and type any fix by hand.` });
+  }
+
   const dates = new Set();
   for (let d = from; d <= to; d = addDays(d, 1)) dates.add(d);
 
   try {
     let sheets = null, existing = [], nextRow = 2, lastRow = Infinity, sheetShops = MOCK_SHOPS, accounts = neighbourAccounts(MOCK_CUSTOMER_SHOPS);
     let feeRate = learnedRate({}).rate;
+    let deleted = new Set();
     if (!MOCK) {
       sheets = getSheetsClient();
-      const [master, lists, deposits] = await Promise.all([
+      const [master, lists, deposits, gone] = await Promise.all([
         readMasterEntry(sheets),
         sheets.spreadsheets.values.get({ spreadsheetId: SHEET_ID, range: "'Lists'!D2:F30" }),
         // the fee rate the Bicasso card sales screen uses; no tab yet means the default rate
         sheets.spreadsheets.values.get({ spreadsheetId: SHEET_ID, range: `'${DEPOSITS_TAB}'!A1:D400` }).catch(() => null),
+        // Loyverse rows deleted in Finance (no tab yet = none deleted)
+        sheets.spreadsheets.values.get({ spreadsheetId: SHEET_ID, range: `'${DELETED_TAB}'!A2:B` }).catch(() => null),
       ]);
+      if (gone) deleted = deletedKeys(gone.data.values);
       if (deposits) feeRate = learnedRate(depositsFromRows(deposits.data.values)).rate;
       existing = master.rows;
       nextRow = master.nextRow;
@@ -98,7 +111,11 @@ module.exports = async function handler(req, res) {
     for (const name of missing) warnings.push(`No till called "${name}" in Loyverse — its sales would count for the store's own shop. Check the till's name in Back Office → POS devices`);
     const storeName = new Map(stores.map((st) => [st.id, st.name]));
     const tills = devices.map((d) => ({ name: d.name, store: storeName.get(d.store_id) || '', shop: shopOf(d) || '' }));
-    const plan = [...planSync(totals, existing, addDays(today, -1)), ...moves.actions, ...planCounts(shifts, shopOf, dates, existing), ...planFees(totals, existing, feeRate)];
+    const plan = dropDeleted([...planSync(totals, existing, addDays(today, -1)), ...moves.actions, ...planCounts(shifts, shopOf, dates, existing), ...planFees(totals, existing, feeRate)], deleted);
+    // Loyverse rows written before the mark existed get it now (column O only, nothing else)
+    const byRow = new Map(existing.map((r) => [r.row, r]));
+    const marks = plan.filter((p) => p.lvId && p.row && (p.action === 'unchanged' || p.action === 'skip')
+      && byRow.get(p.row) && byRow.get(p.row).enteredBy === TAG && !byRow.get(p.row).lvId);
 
     // Receipts from stores we couldn't map, so the user knows money is being left out.
     const unmatchedCounts = unmatched.map((u) => {
@@ -118,19 +135,20 @@ module.exports = async function handler(req, res) {
     const kept = plan.filter((p) => p.action === 'skip').length;
     const summary = [kept ? `${kept} left for you to check` : '', warnings.length ? `${warnings.length} warning${warnings.length === 1 ? '' : 's'}` : ''].filter(Boolean).join(', ');
     if (dryRun || MOCK) return res.json(result);
-    if (!toAdd.length && !toUpdate.length) {
+    if (!toAdd.length && !toUpdate.length && !marks.length) {
       await logSync(sheets, { ok: true, dates: datesText, message: summary || 'nothing new' });
       return res.json(result);
     }
 
     const credit = (p) => p.kind === 'credit';
+    const withId = (row, p) => [...row, null, null, p.lvId || '']; // M, N untouched, O = Loyverse ID
     const movementRow = (p) => [
       `${+p.date.slice(5, 7)}/${+p.date.slice(8, 10)}/${p.date.slice(0, 4)}`, // A Date (M/D/YYYY)
       p.shop, p.customer || '', p.category, null,                           // B Shop, C Customer, D Category, E (formula)
       p.cashIn || '', p.bankIn || '', p.cashOut || '', p.bankOut || '', '', // F Cash In, G Bank In, H Cash Out, I Bank Out, J
       TAG, p.note,                                                          // K Entered By, L Notes
     ];
-    const rowFor = (p) => (p.kind === 'movement' ? movementRow(p) : [
+    const rowFor = (p) => withId(p.kind === 'movement' ? movementRow(p) : [
       `${+p.date.slice(5, 7)}/${+p.date.slice(8, 10)}/${p.date.slice(0, 4)}`, // A Date (M/D/YYYY)
       p.shop,                                                               // B Shop
       credit(p) ? p.account : '',                                           // C Credit Customer
@@ -144,13 +162,15 @@ module.exports = async function handler(req, res) {
       (credit(p) ? "Loyverse · card sales on neighbour's machine"           // L Notes
         : `Loyverse · ${p.receipts} receipt${p.receipts === 1 ? '' : 's'}${p.refunds ? ` · ${p.refunds} refund${p.refunds === 1 ? '' : 's'}` : ''}`)
         + ` ${p.stamp}`,                                                    // amounts written, to spot hand corrections later
-    ]);
+    ], p);
 
     const endRow = nextRow + toAdd.length - 1;
     if (toAdd.length && endRow > lastRow) return res.status(500).json({ error: sheetFullError(lastRow) });
 
-    const data = toUpdate.map((p) => ({ range: `'Master Entry'!A${p.row}:L${p.row}`, values: [rowFor(p)] }));
-    if (toAdd.length) data.push({ range: `'Master Entry'!A${nextRow}:L${endRow}`, values: toAdd.map(rowFor) });
+    const data = toUpdate.map((p) => ({ range: `'Master Entry'!A${p.row}:O${p.row}`, values: [rowFor(p)] }));
+    if (toAdd.length) data.push({ range: `'Master Entry'!A${nextRow}:O${endRow}`, values: toAdd.map(rowFor) });
+    for (const p of marks) data.push({ range: `'Master Entry'!${ID_COL}${p.row}`, values: [[p.lvId]] });
+    data.push({ range: `'Master Entry'!${ID_COL}1`, values: [['Loyverse ID']] });
     await sheets.spreadsheets.values.batchUpdate({
       spreadsheetId: SHEET_ID,
       requestBody: { valueInputOption: 'USER_ENTERED', data },

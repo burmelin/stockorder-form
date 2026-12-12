@@ -197,7 +197,7 @@ function num(v) {
 async function readMasterEntry(sheets) {
   const resp = await sheets.spreadsheets.values.get({
     spreadsheetId: SHEET_ID,
-    range: "'Master Entry'!A2:L",
+    range: "'Master Entry'!A2:O", // O = Loyverse ID (see api/_loyverse.js)
     valueRenderOption: 'UNFORMATTED_VALUE',
     dateTimeRenderOption: 'SERIAL_NUMBER',
   });
@@ -221,6 +221,7 @@ async function readMasterEntry(sheets) {
       credit: num(r[9]),
       enteredBy: String(r[10] || ''),
       notes: String(r[11] || ''),
+      lvId: String(r[14] || ''),
     });
   });
   return { rows, nextRow: 2 + lastUsed, lastRow };
