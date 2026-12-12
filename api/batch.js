@@ -84,6 +84,8 @@ function buildRow(entry, idx) {
       amounts.creditAmount || '',                         // J Credit Sale Amount
       'App',                                              // K Entered By
       notes,                                              // L Notes
+      null, null,                                         // M, N untouched
+      '',                                                 // O Loyverse ID: none (clears a leftover mark)
     ],
   };
 }
@@ -124,7 +126,7 @@ module.exports = async function handler(req, res) {
 
     await sheets.spreadsheets.values.update({
       spreadsheetId: SHEET_ID,
-      range: `'Master Entry'!A${startRow}:L${endRow}`,
+      range: `'Master Entry'!A${startRow}:O${endRow}`,
       valueInputOption: 'USER_ENTERED',
       requestBody: { values: rowValues },
     });

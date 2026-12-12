@@ -1,7 +1,7 @@
 // POST /api/transaction — appends one row to the Master Entry tab.
 // Writes columns A-D and F-L only; E (Type), M and N are formulas that stay untouched.
-const { SHEET_ID, MOCK, getSheetsClient, checkPin, num, readMasterEntry, sheetFullError, creditShopError, rowMismatch, verifyWritten, masterSheetId } = require('./_google');
-const { loyverseClash, payoutClash } = require('./_loyverse');
+const { SHEET_ID, MOCK, getSheetsClient, checkPin, num, readMasterEntry, sheetFullError, creditShopError, rowMismatch, verifyWritten, masterSheetId, serialToDate } = require('./_google');
+const { loyverseClash, payoutClash, deletedEntry, DELETED_TAB } = require('./_loyverse');
 const { dateLockError } = require('./_datelock');
 
 // Which money fields each category is allowed to use (mirrors the sheet's README rules)
@@ -106,11 +106,13 @@ module.exports = async function handler(req, res) {
       amounts.creditAmount || '',                  // J Credit Sale Amount
       'App',                                       // K Entered By
       notes,                                       // L Notes
+      null, null,                                  // M, N untouched
+      '',                                          // O Loyverse ID: none (clears a leftover mark)
     ]];
 
     await sheets.spreadsheets.values.update({
       spreadsheetId: SHEET_ID,
-      range: `'Master Entry'!A${targetRow}:L${targetRow}`,
+      range: `'Master Entry'!A${targetRow}:O${targetRow}`,
       valueInputOption: 'USER_ENTERED',
       requestBody: { values: rowValues },
     });
@@ -207,6 +209,10 @@ async function handleDelete(req, res) {
     const sheets = getSheetsClient();
     const changed = await rowMismatch(sheets, row, b.original);
     if (changed) return res.status(409).json({ error: changed });
+    // A row the Loyverse import wrote: remember it in the "Loyverse Deleted" tab first, so the
+    // next import does not add it back. If that fails, nothing is deleted.
+    const entry = deletedEntry(await readRow(sheets, row));
+    if (entry) await rememberDeleted(sheets, entry);
     const sheetId = await masterSheetId(sheets);
     await sheets.spreadsheets.batchUpdate({
       spreadsheetId: SHEET_ID,
@@ -216,5 +222,40 @@ async function handleDelete(req, res) {
   } catch (err) {
     console.error(err);
     res.status(500).json({ error: 'Failed to delete from spreadsheet: ' + err.message });
+  }
+}
+
+// One Master Entry row, shaped like readMasterEntry's rows (with lvId from column O).
+async function readRow(sheets, row) {
+  const resp = await sheets.spreadsheets.values.get({
+    spreadsheetId: SHEET_ID, range: `'Master Entry'!A${row}:O${row}`,
+    valueRenderOption: 'UNFORMATTED_VALUE', dateTimeRenderOption: 'SERIAL_NUMBER',
+  });
+  const r = (resp.data.values || [])[0] || [];
+  return {
+    row, date: typeof r[0] === 'number' ? serialToDate(r[0]).toISOString().slice(0, 10) : String(r[0] ?? ''),
+    shop: String(r[1] || ''), customer: String(r[2] || ''), category: String(r[3] || ''),
+    cashIn: num(r[5]), bankIn: num(r[6]), cashOut: num(r[7]), bankOut: num(r[8]), credit: num(r[9]),
+    enteredBy: String(r[10] || ''), notes: String(r[11] || ''), lvId: String(r[14] || ''),
+  };
+}
+
+// Adds [Loyverse ID, older key, what it was] to the "Loyverse Deleted" tab, making the tab
+// the first time.
+async function rememberDeleted(sheets, entry) {
+  const append = () => sheets.spreadsheets.values.append({
+    spreadsheetId: SHEET_ID, range: `'${DELETED_TAB}'!A:D`, valueInputOption: 'RAW', insertDataOption: 'INSERT_ROWS',
+    requestBody: { values: [[...entry, new Date().toISOString()]] },
+  });
+  try {
+    await append();
+  } catch (err) {
+    if (!/unable to parse range|not found/i.test(String(err.message))) throw err;
+    await sheets.spreadsheets.batchUpdate({ spreadsheetId: SHEET_ID, requestBody: { requests: [{ addSheet: { properties: { title: DELETED_TAB } } }] } });
+    await sheets.spreadsheets.values.update({
+      spreadsheetId: SHEET_ID, range: `'${DELETED_TAB}'!A1:D1`, valueInputOption: 'RAW',
+      requestBody: { values: [['Loyverse ID', 'Older key', 'What was deleted', 'Deleted at']] },
+    });
+    await append();
   }
 }
