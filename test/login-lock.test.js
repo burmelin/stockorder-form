@@ -70,7 +70,7 @@ test('Owner login locks after 5 wrong passwords', () => {
   for (let i = 0; i < 5; i++) assert.equal(owner(ctx, 'x' + i).success, false);
   const r = owner(ctx, PW.owner);
   assert.equal(r.success, false);
-  assert.match(r.error, /the Owner login/);
+  assert.match(r.error, /the Office login/);
 });
 
 test('Palladium login (getOrders) locks after 5 wrong passwords', () => {

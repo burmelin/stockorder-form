@@ -29,11 +29,11 @@
 <!-- Shown instead of the app when this phone has no owner login -->
 <div id="ownerGate" class="owner-gate" hidden>
   <div class="card">
-    <h2>Finance needs the owner login</h2>
+    <h2>Finance needs the Office login</h2>
     <ol>
       <li>Open <b>Burmelin Office</b>.</li>
       <li>If a shop is logged in, log out first.</li>
-      <li>Choose <b>Owner</b> and type the Settings password.</li>
+      <li>Choose <b>Office</b> and type the Office password.</li>
       <li>Tap <b>Finance</b>.</li>
     </ol>
     <a class="save-btn owner-gate-btn" href="/">Open Burmelin Office</a>
@@ -44,10 +44,11 @@
 <!-- App shell, built like the staff app (#screen-app): body stays 100vh, this fixed box fills the screen -->
 <div id="shell">
 <header class="topbar">
-  <a id="officeLink" class="office-link" href="/" hidden aria-label="Back to Burmelin Office">&#8249;</a>
+  
   <svg class="topbar-mark" viewBox="0 0 168 318" aria-hidden="true"><path fill="currentColor" d="M65.60 317.48 C68.03 316.76 69.70 315.76 71.52 313.93 C73.05 312.38 73.12 312.24 120.06 218.38 C145.91 166.67 167.33 123.67 167.66 122.81 C171.10 113.69 163.50 104.13 153.89 105.50 C150.97 105.91 149.86 106.51 142.38 111.67 C138.80 114.13 130.61 119.78 124.19 124.21 C109.99 134.01 110.24 133.88 105.86 133.88 C102.60 133.88 102.60 133.87 100.72 132.95 C95.92 130.58 94.26 127.86 92.89 120.12 C92.52 118.06 92.01 115.25 91.75 113.88 C91.49 112.50 91.04 110.03 90.74 108.38 C90.45 106.72 90.00 104.25 89.74 102.88 C89.49 101.50 89.04 99.03 88.74 97.38 C88.45 95.72 88.00 93.25 87.74 91.88 C87.49 90.50 87.04 88.03 86.74 86.38 C86.45 84.72 86.00 82.25 85.74 80.88 C85.49 79.50 85.04 77.03 84.74 75.38 C84.45 73.72 84.00 71.25 83.74 69.88 C83.49 68.50 83.04 66.03 82.74 64.38 C82.45 62.72 82.00 60.25 81.74 58.88 C81.49 57.50 81.04 55.02 80.74 53.38 C80.45 51.73 80.00 49.25 79.74 47.88 C79.49 46.50 79.04 44.02 78.74 42.38 C78.45 40.73 78.00 38.25 77.74 36.88 C77.49 35.50 77.04 33.02 76.74 31.38 C76.45 29.73 76.00 27.25 75.74 25.88 C75.49 24.50 75.03 22.02 74.74 20.38 C72.53 7.96 72.05 6.54 69.13 3.78 C64.20 -0.89 56.06 -0.80 51.27 3.97 C48.27 6.96 50.53 -1.38 23.86 105.27 C-2.49 210.64 -1.05 204.50 -0.25 208.38 C-0.02 209.50 6.51 222.76 25.66 261.07 L51.27 312.27 L52.95 313.98 C56.43 317.51 61.10 318.80 65.60 317.48 Z"
 /></svg>
   <h1>Finance</h1><span class="topbar-tag">Office</span>
+  <a id="officeLink" class="office-btn" href="/#staff" hidden>Staff &amp; Leave</a>
   <button id="refreshBtn" class="icon-btn" title="Refresh" aria-label="Refresh"><svg><use href="#i-refresh"/></svg></button>
 </header>
 
@@ -80,6 +81,22 @@
             <div id="floatToast" class="toast" hidden></div>
           </div>
         </section>
+        <section id="lvCard" class="card" hidden>
+        <h2>Check Loyverse <span class="hint">imports by itself every morning and when you tap Refresh; check other dates here</span></h2>
+        <div class="custom-range lv-range">
+          <input type="date" id="lvFrom" aria-label="From date">
+          <span>to</span>
+          <input type="date" id="lvTo" aria-label="To date">
+        </div>
+        <button type="button" id="lvCheckBtn" class="add-line-btn">&#8635; Check Loyverse</button>
+        <div id="lvResult" class="lv-result" hidden>
+          <p id="lvPeriod" class="lv-period"></p>
+          <ul id="lvList" class="rows"></ul>
+          <p id="lvNotes" class="lv-notes" hidden></p>
+          <button type="button" id="lvSaveBtn" class="save-btn" hidden>Save from Loyverse</button>
+        </div>
+        <div id="lvToast" class="toast" hidden></div>
+      </section>
 
         <section class="card">
           <h2>Bank</h2>
@@ -120,10 +137,6 @@
 
 <!-- ============ ADD · one-off entry ============ -->
 <main id="page-record" class="page" hidden>
-  <div class="seg" role="tablist">
-    <button type="button" data-sub="daily">Day sheet</button>
-    <button type="button" data-sub="record" class="on">One-off entry</button>
-  </div>
   <div id="editBanner" class="edit-banner" hidden>
     Editing transaction <button id="cancelEdit" class="cancel-edit-btn">Cancel</button>
     <p id="editLocked" class="rule-hint" hidden></p>
@@ -188,21 +201,6 @@
     <p id="dSavedHint" class="chip-hint" hidden><i class="dot"></i> already has entries for this day</p>
   </div>
 
-  <section id="lvCard" class="card" hidden>
-    <h2>Loyverse <span class="hint">imports every morning, and when you tap Refresh at the top</span></h2>
-    <div class="custom-range lv-range">
-      <input type="date" id="lvFrom" aria-label="From date">
-      <span>to</span>
-      <input type="date" id="lvTo" aria-label="To date">
-    </div>
-    <button type="button" id="lvCheckBtn" class="add-line-btn">&#8635; Check Loyverse</button>
-    <div id="lvResult" class="lv-result" hidden>
-      <p id="lvPeriod" class="lv-period"></p>
-      <ul id="lvList" class="rows"></ul>
-      <p id="lvNotes" class="lv-notes" hidden></p>
-      <button type="button" id="lvSaveBtn" class="save-btn" hidden>Save from Loyverse</button>
-    </div>
-  </section>
 
   <section class="card form">
     <h2>Sales <span id="dSalesHint" class="hint">retail sale for the day</span></h2>

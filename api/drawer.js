@@ -183,8 +183,8 @@ module.exports = async function handler(req, res) {
     const row = parseInt(b.row, 10);
     const o = b.original || {};
     if (!row || row < 2) return res.status(400).json({ error: 'Invalid row' });
-    if (o.shop !== DRAWER || o.date !== today()) return res.status(400).json({ error: "Only today's entries can be taken back here. Ask the owner to fix older ones." });
-    if (o.category === 'Retail Sale' || o.category === 'Credit Sale') return res.status(400).json({ error: 'A sale also took pieces off stock, so it can only be fixed by the owner.' });
+    if (o.shop !== DRAWER || o.date !== today()) return res.status(400).json({ error: "Only today's entries can be taken back here. Ask the office to fix older ones." });
+    if (o.category === 'Retail Sale' || o.category === 'Credit Sale') return res.status(400).json({ error: 'A sale also took pieces off stock, so it can only be fixed by the office.' });
     if (MOCK) return res.json({ ok: true, mock: true });
     try {
       const sheets = getSheetsClient();
