@@ -1235,6 +1235,7 @@ $('lvFrom').value = todayLocalISO();
 $('lvTo').value = todayLocalISO();
 
 const LV_MAX_DAYS = 92;
+const LV_SAVE_DAYS = 7;   // same as the server's SAVE_BACK_DAYS
 const shiftISO = (iso, n) => {
   const [y, m, d] = iso.split('-').map(Number);
   return new Date(Date.UTC(y, m - 1, d + n)).toISOString().slice(0, 10);
@@ -1259,6 +1260,10 @@ async function runLoyverse(dryRun) {
   if (from > to) return showToast('The first date must be before the second', 'error', 'lvToast');
   const { chunks, count } = lvChunks(from, to);
   if (count > LV_MAX_DAYS) return showToast('Pick at most 3 months at a time', 'error', 'lvToast');
+  // Saving reaches back only a week (as the morning import does): older pay-out notes were
+  // changed by hand and would be added again. Older days can still be checked.
+  const saveFrom = shiftISO(todayLocalISO(), -LV_SAVE_DAYS);
+  if (!dryRun && from < saveFrom) return showToast(`Saving from Loyverse works only for the last ${LV_SAVE_DAYS} days (from ${fmtDate(saveFrom)}). For older days, type any fix by hand.`, 'error', 'lvToast');
 
   const btn = dryRun ? $('lvCheckBtn') : $('lvSaveBtn');
   const label = btn.textContent;
@@ -1358,7 +1363,9 @@ function renderLoyverse(d) {
   $('lvList').innerHTML = items.join('');
   $('lvNotes').textContent = d.warnings.join(' · ');
   $('lvNotes').hidden = !d.warnings.length;
-  $('lvSaveBtn').hidden = !(d.dryRun && d.results.some((p) => p.action === 'add' || p.action === 'update'));
+  const tooOld = d.from < shiftISO(todayLocalISO(), -LV_SAVE_DAYS);
+  if (tooOld) $('lvPeriod').textContent += ` · older than ${LV_SAVE_DAYS} days: check only, nothing can be saved from here`;
+  $('lvSaveBtn').hidden = tooOld || !(d.dryRun && d.results.some((p) => p.action === 'add' || p.action === 'update'));
   $('lvResult').hidden = false;
 }
 

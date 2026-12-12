@@ -164,9 +164,9 @@ module.exports = async function handler(req, res) {
       if (plan.error) return res.status(400).json({ error: plan.error });
       if (plan.already) return res.json({ ok: true, already: true });
       if (nextRow > lastRow) return res.status(500).json({ error: sheetFullError(lastRow) });
-      const values = [plan.values];
+      const values = [[...plan.values, null, null, '']]; // M, N untouched; O: no Loyverse ID
       await sheets.spreadsheets.values.update({
-        spreadsheetId: SHEET_ID, range: `'Master Entry'!A${nextRow}:L${nextRow}`,
+        spreadsheetId: SHEET_ID, range: `'Master Entry'!A${nextRow}:O${nextRow}`,
         valueInputOption: 'USER_ENTERED', requestBody: { values },
       });
       const lost = await verifyWritten(sheets, nextRow, values);
