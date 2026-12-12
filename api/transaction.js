@@ -1,6 +1,6 @@
 // POST /api/transaction — appends one row to the Master Entry tab.
 // Writes columns A-D and F-L only; E (Type), M and N are formulas that stay untouched.
-const { SHEET_ID, MOCK, getSheetsClient, checkPin, num, readMasterEntry, sheetFullError, creditShopError, rowMismatch, verifyWritten, masterSheetId, serialToDate } = require('./_google');
+const { SHEET_ID, MOCK, getSheetsClient, checkPin, num, readMasterEntry, sheetFullError, creditShopError, rowMismatch, verifyWritten, appendMasterRows, masterSheetId, serialToDate } = require('./_google');
 const { loyverseClash, payoutClash, deletedEntry, DELETED_TAB } = require('./_loyverse');
 const { dateLockError } = require('./_datelock');
 
@@ -110,16 +110,12 @@ module.exports = async function handler(req, res) {
       '',                                          // O Loyverse ID: none (clears a leftover mark)
     ]];
 
-    await sheets.spreadsheets.values.update({
-      spreadsheetId: SHEET_ID,
-      range: `'Master Entry'!A${targetRow}:O${targetRow}`,
-      valueInputOption: 'USER_ENTERED',
-      requestBody: { values: rowValues },
-    });
-    const lost = await verifyWritten(sheets, targetRow, rowValues);
+    // Google picks the row (see appendMasterRows), so a save at the same moment can't take it
+    const { startRow: savedRow } = await appendMasterRows(sheets, rowValues);
+    const lost = await verifyWritten(sheets, savedRow, rowValues);
     if (lost) return res.status(409).json({ error: lost });
 
-    res.json({ ok: true, row: targetRow });
+    res.json({ ok: true, row: savedRow });
   } catch (err) {
     console.error(err);
     res.status(500).json({ error: 'Failed to write to spreadsheet: ' + err.message });
