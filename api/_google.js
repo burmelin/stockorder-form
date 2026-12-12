@@ -177,7 +177,7 @@ async function askOwner(token) {
 async function checkPin(req, res) {
   if (MOCK) return true;
   if (await isOwnerRequest(req)) return true;
-  res.status(401).json({ error: 'Owner login required', needOwner: true });
+  res.status(401).json({ error: 'Office login required', needOwner: true });
   return false;
 }
 
@@ -292,6 +292,33 @@ async function verifyWritten(sheets, startRow, rows) {
   return `Another save landed on row ${startRow + bad} at the same moment, so this one was not kept. Tap ↻ to reload, check the entries, and save again.`;
 }
 
+// Adds rows at the bottom of Master Entry and returns where they went ({ startRow, endRow }).
+// Google picks the row (append), not us: before, each save worked out "the next empty row"
+// itself, so two saves at the same moment (e.g. the Loyverse import and a staff entry) could
+// both pick the same row and one wrote over the other. Google handles appends one after
+// another, so two saves now land on different rows.
+// - The search range is column A only (the date). With A:L, Google can treat the right-hand
+//   columns as a separate table and start the rows in column K (seen in a test sheet).
+// - OVERWRITE fills the empty rows that already hold the E/M/N formulas; INSERT_ROWS would
+//   push those down and leave the new rows without formulas.
+// - null cells (column E) are skipped, so the formula there stays.
+async function appendMasterRows(sheets, values) {
+  const resp = await sheets.spreadsheets.values.append({
+    spreadsheetId: SHEET_ID,
+    range: "'Master Entry'!A:A",
+    valueInputOption: 'USER_ENTERED',
+    insertDataOption: 'OVERWRITE',
+    requestBody: { values },
+  });
+  const range = String(resp.data?.updates?.updatedRange || '');
+  const m = range.match(/!A(\d+)(?::[A-Z]+(\d+))?$/);
+  if (!m) throw new Error(`Google saved the rows at an unexpected place (${range || 'unknown'}). Check the bottom of Master Entry.`);
+  const startRow = +m[1];
+  const endRow = m[2] ? +m[2] : startRow;
+  if (endRow - startRow + 1 !== values.length) throw new Error(`Google saved ${endRow - startRow + 1} rows instead of ${values.length} (${range}). Check the bottom of Master Entry.`);
+  return { startRow, endRow };
+}
+
 async function masterSheetId(sheets) {
   const resp = await sheets.spreadsheets.get({ spreadsheetId: SHEET_ID, fields: 'sheets.properties(sheetId,title)' });
   const sh = (resp.data.sheets || []).find((x) => x.properties.title === 'Master Entry');
@@ -392,4 +419,4 @@ async function releaseImportLock(sheets, lock) {
 // Shown when a save would go past the bottom of Master Entry.
 const sheetFullError = (lastRow) => `Master Entry is full (row ${lastRow}). Add more rows at the bottom of the sheet, copying the last row's formulas.`;
 
-module.exports = { takeImportLock, releaseImportLock, IMPORT_LOCK_MS, askScript, loginOfToken, isOwnerRequest, OFFICE, DRAWER, checkDrawer, rowMismatch, verifyWritten, masterSheetId, logSync, lastSync, SHEET_ID, MOCK, MOCK_CUSTOMER_SHOPS, getSheetsClient, currentPin, checkPin, serialToDate, num, readMasterEntry, sheetFullError, customerShopMap, creditShopError };
+module.exports = { takeImportLock, releaseImportLock, IMPORT_LOCK_MS, askScript, loginOfToken, isOwnerRequest, OFFICE, DRAWER, checkDrawer, rowMismatch, verifyWritten, appendMasterRows, masterSheetId, logSync, lastSync, SHEET_ID, MOCK, MOCK_CUSTOMER_SHOPS, getSheetsClient, currentPin, checkPin, serialToDate, num, readMasterEntry, sheetFullError, customerShopMap, creditShopError };

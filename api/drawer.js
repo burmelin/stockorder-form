@@ -20,7 +20,7 @@
 // "Palladium Unpaid" is one credit account (Lists tab, column E, shop Warehouse in column F), so
 // the owner sees the total owed on Finance Home like any credit customer; who owes what is in
 // each row's notes, and the drawer screen lists them one by one.
-const { SHEET_ID, MOCK, DRAWER, getSheetsClient, checkDrawer, num, readMasterEntry, sheetFullError, rowMismatch, verifyWritten, masterSheetId } = require('./_google');
+const { SHEET_ID, MOCK, DRAWER, getSheetsClient, checkDrawer, num, readMasterEntry, sheetFullError, rowMismatch, verifyWritten, appendMasterRows, masterSheetId } = require('./_google');
 
 const BY = 'Palladium manager';   // Entered By for rows made on this screen
 const UNPAID = 'Palladium Unpaid'; // credit account for sales not paid yet
@@ -165,13 +165,11 @@ module.exports = async function handler(req, res) {
       if (plan.already) return res.json({ ok: true, already: true });
       if (nextRow > lastRow) return res.status(500).json({ error: sheetFullError(lastRow) });
       const values = [[...plan.values, null, null, '']]; // M, N untouched; O: no Loyverse ID
-      await sheets.spreadsheets.values.update({
-        spreadsheetId: SHEET_ID, range: `'Master Entry'!A${nextRow}:O${nextRow}`,
-        valueInputOption: 'USER_ENTERED', requestBody: { values },
-      });
-      const lost = await verifyWritten(sheets, nextRow, values);
+      // Google picks the row (see appendMasterRows), so a save at the same moment can't take it
+      const { startRow: savedRow } = await appendMasterRows(sheets, values);
+      const lost = await verifyWritten(sheets, savedRow, values);
       if (lost) return res.status(409).json({ error: lost });
-      return res.json({ ok: true, row: nextRow });
+      return res.json({ ok: true, row: savedRow });
     } catch (err) {
       console.error(err);
       return res.status(500).json({ error: 'Could not save: ' + err.message });
@@ -183,8 +181,8 @@ module.exports = async function handler(req, res) {
     const row = parseInt(b.row, 10);
     const o = b.original || {};
     if (!row || row < 2) return res.status(400).json({ error: 'Invalid row' });
-    if (o.shop !== DRAWER || o.date !== today()) return res.status(400).json({ error: "Only today's entries can be taken back here. Ask the owner to fix older ones." });
-    if (o.category === 'Retail Sale' || o.category === 'Credit Sale') return res.status(400).json({ error: 'A sale also took pieces off stock, so it can only be fixed by the owner.' });
+    if (o.shop !== DRAWER || o.date !== today()) return res.status(400).json({ error: "Only today's entries can be taken back here. Ask the office to fix older ones." });
+    if (o.category === 'Retail Sale' || o.category === 'Credit Sale') return res.status(400).json({ error: 'A sale also took pieces off stock, so it can only be fixed by the office.' });
     if (MOCK) return res.json({ ok: true, mock: true });
     try {
       const sheets = getSheetsClient();
