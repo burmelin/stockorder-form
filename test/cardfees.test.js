@@ -76,3 +76,9 @@ test('every day gets an estimated bank in; checked days are compared and flagged
 });
 
 function round2(n) { return Math.round(n * 100) / 100; }
+
+test('default card fee rate = real KBank fees from the passbook (2.60%, owner 11 Dec 2026)', () => {
+  assert.equal(DEFAULT_RATE, 2.60);
+  // 10 Dec 2026: card ฿24,680, bank paid ฿24,023.10 → estimate within ฿20 of the real fee
+  assert.ok(Math.abs(24680 * DEFAULT_RATE / 100 - (24680 - 24023.10)) < 20);
+});

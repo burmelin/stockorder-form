@@ -9,7 +9,10 @@
 // than was sold, since a day of mostly premium foreign cards is dearer but not wrong.
 const DEPOSITS_TAB = 'Bank Deposits';
 const DEPOSIT_HEADERS = ['Date', 'Amount', 'Note', 'Card sales'];
-const DEFAULT_RATE = 2.89;         // real 10-11 Nov 2026: 2.874% and 2.899% (card ฿42,530 / ฿20,450)
+// Real KBank fees from the owner's passbook (card sales vs card deposit): 23 Nov 2.81%,
+// 24 Nov 2.40%, 25 Nov 2.49%, 26 Nov 2.53%, 10 Dec 2.66%: ฿114,190 card, ฿2,970 fee = 2.60%.
+// (Was 2.89%, from 10-11 Nov only; it took ~฿300 a week too much off Bank.) Owner 11 Dec.
+const DEFAULT_RATE = 2.60;
 const MAX_FEE_PCT = 3.15 * 1.07;   // KBank's dearest card (foreign platinum+) with VAT: 3.37%
 const MIN_FLAG_BAHT = 20;          // ...and at least this many baht over it, so rounding never flags
 
