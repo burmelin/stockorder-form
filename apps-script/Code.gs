@@ -293,6 +293,7 @@ function handleApi(action, params, body) {
     case 'transferClaim':        out = transferClaim(body, body.transferId, body.lines); break;
     case 'transferResult':       out = transferResult(body, body.transferId, body.result); break;
     case 'transferList':         out = transferList(body); break;
+    case 'ownerNeedsYou':        out = ownerNeedsYou(body); break;
     case 'getAllRetailStock':     out = getAllRetailStock(); break;
     case 'getStoreStock':        out = getRetailStock(body && body.storeName); break;
     case 'getSalesToday':        out = getSalesToday(body && body.storeName); break;
@@ -887,6 +888,76 @@ function transferList(b) {
     }
   }
   return { success: true, shop: shop, transfers: out };
+}
+
+// ─── "NEEDS YOU" LIST FOR THE OWNER (Finance Home) ────────────
+// Things in the Stock sheet that went wrong half-way and that nobody would notice otherwise
+// (audit 12 Dec 2026, problems 8 and 10). Read-only; the owner login only. Finance's server
+// asks for it and adds what only the Finance sheet knows (sales whose money is missing).
+//   deliveries: Burmelin / Nana orders whose pieces did not reach Loyverse: Failed, or still
+//               "To add" / "Adding" 15 minutes after Done; and, for 3 days, deliveries that were
+//               added but had sizes Loyverse doesn't know (to add by hand)
+//   transfers:  shop-to-shop moves that Failed or are still "Moving" after 15 minutes
+//   sales:      every Palladium sale of the last 14 days (id, when, pieces, items), so Finance
+//               can check each one has its money in the drawer
+var NEEDS_STUCK_MS = 15 * 60 * 1000;
+var NEEDS_SALE_DAYS = 14;
+var NEEDS_BYHAND_DAYS = 3;
+function needsTime(v) {
+  if (v instanceof Date) return v.getTime();
+  var m = /^(\d{1,2})\/(\d{1,2})\/(\d{4})(?:\s+(\d{1,2}):(\d{2}))?/.exec(String(v || ''));
+  if (m) return new Date(+m[3], +m[2] - 1, +m[1], +(m[4] || 0), +(m[5] || 0)).getTime();
+  var t = Date.parse(String(v || ''));
+  return isFinite(t) ? t : 0;
+}
+function ownerNeedsYou(b, nowMs) {
+  if (!b || !isOwner(b.auth)) return { success: false, error: 'Owner login required.', needLogin: true };
+  var now = nowMs || Date.now();
+  var ss = SpreadsheetApp.getActiveSpreadsheet();
+  var out = { success: true, deliveries: [], transfers: [], sales: [] };
+
+  var orders = ss.getSheetByName(ORDERS_TAB_NAME);
+  if (orders && orders.getLastRow() >= 2) {
+    var n = orders.getLastRow() - 1, start = Math.max(0, n - 500);
+    var rows = orders.getRange(2 + start, 1, n - start, 14).getValues();
+    rows.forEach(function(r) {
+      var lv = String(r[13] || ''), done = needsTime(r[10]), shop = String(r[12] || r[2] || '');
+      var age = done ? now - done : Infinity;
+      var item = { orderId: String(r[0]), shop: shop, done: done ? new Date(done).toISOString() : '', pcs: parseInt(r[7], 10) || 0, status: lv };
+      if (/^Failed/.test(lv)) item.problem = 'failed';
+      else if ((lv === 'To add' || /^Adding/.test(lv)) && age > NEEDS_STUCK_MS) item.problem = 'stuck';
+      else if (/^Added/.test(lv) && /add by hand/.test(lv) && age < NEEDS_BYHAND_DAYS * DAY_MS) item.problem = 'byhand';
+      if (item.problem) out.deliveries.push(item);
+    });
+  }
+
+  var moves = transferSheet(ss, false);
+  if (moves && moves.getLastRow() >= 2) {
+    var tn = moves.getLastRow() - 1, ts = Math.max(0, tn - 400);
+    moves.getRange(2 + ts, 1, tn - ts, TRANSFER_HEADERS.length).getValues().forEach(function(r) {
+      var st = String(r[7] || ''), sent = needsTime(r[1]);
+      var problem = /^Failed/.test(st) ? 'failed' : (/^Moving/.test(st) && now - sent > NEEDS_STUCK_MS) ? 'stuck' : '';
+      if (problem) out.transfers.push({ id: String(r[0]), from: String(r[2]), to: String(r[3]), sent: sent ? new Date(sent).toISOString() : '', pcs: parseInt(r[5], 10) || 0, status: st, problem: problem });
+    });
+  }
+
+  var log = ss.getSheetByName(SALES_LOG_SHEET);
+  if (log && log.getLastRow() >= 2) {
+    var ln = log.getLastRow() - 1, ls = Math.max(0, ln - 1500);
+    var byId = {}, list = [];
+    log.getRange(2 + ls, 1, ln - ls, SALES_LOG_HEADERS.length).getValues().forEach(function(r) {
+      if (String(r[1]) !== 'Palladium') return;
+      var id = String(r[8] || '').replace(/#\d+$/, '');
+      if (!/^PS[a-z0-9]+$/.test(id)) return;
+      var at = needsTime(r[0]);
+      if (!at || now - at > NEEDS_SALE_DAYS * DAY_MS) return;
+      if (!byId[id]) { byId[id] = { ref: id, when: new Date(at).toISOString(), pcs: 0, items: [] }; list.push(byId[id]); }
+      byId[id].pcs += parseInt(r[6], 10) || 0;
+      byId[id].items.push(String(r[3]) + ' ' + String(r[4]) + '/' + String(r[5]) + ' ×' + (parseInt(r[6], 10) || 0));
+    });
+    out.sales = list;
+  }
+  return out;
 }
 
 // ─── INTERNAL: SAVE SENT ORDER ────────────────────────────────

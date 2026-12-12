@@ -177,6 +177,7 @@ function dailyTotals(receipts, storeShop, dates, accounts = {}, tz = TIMEZONE) {
   const cardRefunds = new Map(); // "date|shop" -> amounts of non-cash refunds
   const warnings = [];
   const skippedPayments = {};
+  const unknownPayments = {};
   let mismatched = 0;
 
   for (const r of receipts) {
@@ -191,7 +192,14 @@ function dailyTotals(receipts, storeShop, dates, accounts = {}, tz = TIMEZONE) {
       const amt = num(p.money_amount);
       const kind = paymentKind(p, overrides);
       if (kind === 'cash') cash += amt;
-      else if (kind === 'bank') { bank += amt; if (isQr(p.name || p.type)) qr += amt; else card += amt; }
+      else if (kind === 'bank') {
+        bank += amt;
+        if (isQr(p.name || p.type)) qr += amt;
+        else if (isCard(p)) card += amt;
+        // A payment type that is neither a card nor QR (a new one added in Loyverse, e.g.
+        // "Transfer") goes to Bank with no card fee, and the owner is told (audit problem 12).
+        else unknownPayments[p.name || p.type || '?'] = (unknownPayments[p.name || p.type || '?'] || 0) + amt;
+      }
       else { skipped += amt; skippedPayments[p.name] = (skippedPayments[p.name] || 0) + amt; }
     }
     // If payments add up to more than the receipt (e.g. cash handed over before change),
@@ -218,6 +226,9 @@ function dailyTotals(receipts, storeShop, dates, accounts = {}, tz = TIMEZONE) {
   for (const [name, amt] of Object.entries(skippedPayments)) {
     warnings.push(`"${name}" payments (฿${round2(amt)}) were skipped as set in LOYVERSE_PAYMENT_MAP — record them separately`);
   }
+  for (const [name, amt] of Object.entries(unknownPayments)) {
+    warnings.push(`New payment type "${name}" (฿${round2(amt)}) counted as Bank with no card fee — tell Claude if it is a card`);
+  }
   if (mismatched) warnings.push(`${mismatched} receipt(s) had payments that did not add up to the receipt total`);
 
   const list = [...totals.values()].map((t) => ({ ...t, cash: round2(t.cash), bank: round2(t.bank), card: round2(t.card), credit: round2(t.credit) }));
@@ -233,6 +244,11 @@ function dailyTotals(receipts, storeShop, dates, accounts = {}, tz = TIMEZONE) {
 // Refunds come out negative, so the lines add up to the day's Bank In the import wrote.
 // A payment type that is QR / PromptPay rather than a card, by its Loyverse name. The shops'
 // "SCAN" type is a PromptPay QR scan (owner, 12 Nov 2026).
+// A card payment, the only kind the bank takes a fee on: Loyverse's card types, or a type
+// named after a card. Anything else that is not QR is a new kind the owner is asked about.
+function isCard(p) {
+  return /CARD/i.test(String(p.type || '')) || /card|visa|master|amex|jcb|unionpay|credit|debit|\bedc\b/i.test(String(p.name || ''));
+}
 function isQr(name) { return /\bqr\b|prompt\s*pay|^\s*scan\s*$/i.test(String(name || '')); }
 
 function cardReceipts(receipts, storeShop, dates, tz = TIMEZONE) {
@@ -416,11 +432,16 @@ function classifyMovement(m, account) {
     return { category: 'Adjustment', cashIn: amount, note: `Pay in: ${comment || 'no note'}`, review: 'pay-in with no known reason — check it' };
   }
   if (type !== 'PAYOUT') return null;
-  if (/collect|sonu|received by|brought/.test(c)) return { category: 'Collection (to Palladium)', cashOut: amount, note: comment };
-  // A salary advance ("Kumar Advance") is salary paid early: Finance → Staff finds it by the
-  // word "advance" and the person's name in the note, and keeps track of what they owe.
+  // Word order doesn't matter: each test looks for its word anywhere in the note. What matters
+  // is which test runs first (audit problem 12, 12 Dec 2026):
+  // 1. A salary advance ("Kumar Advance", "Advance Kumar") is salary paid early: Finance → Staff
+  //    finds it by the word "advance" and the person's name in the note, and keeps track of
+  //    what they owe. Salary words come first, so "Sonu salary" is Sonu's pay, not a collection.
   if (/salar|advance/.test(c)) return { category: 'Salary', cashOut: amount, note: comment };
   if (c.includes('refund')) return { refund: true, amount, note: comment };
+  // 2. Plain collection words: "Collection Sonu", "Sonu collected", "received by Sonu",
+  //    "given to office", "Sonu brought to office".
+  if (/collect|received by|given to (the )?(office|owner|boss)|to office/.test(c)) return { category: 'Collection (to Palladium)', cashOut: amount, note: comment };
   // Other words staff can put in the note to pick an expense category. Home/house comes
   // before rent: "House rent" is the owner's home, not a shop's rent.
   const byWord = [
@@ -432,6 +453,9 @@ function classifyMovement(m, account) {
     [/supplier|\bstock\b/, 'Supplier Pay'],
   ].find(([re]) => re.test(c));
   if (byWord) return { category: byWord[1], cashOut: amount, note: comment };
+  // 3. Only now the weaker hints: Sonu (who collects the cash) or "brought" with no other
+  //    word that says what it was ("Sonu 5000", "Sonu brought"), so "Sonu rent" stays Rent.
+  if (/sonu|brought/.test(c)) return { category: 'Collection (to Palladium)', cashOut: amount, note: comment };
   return {
     category: 'Other Expense', cashOut: amount, note: comment || 'no note',
     review: amount >= BIG_EXPENSE ? `large pay-out booked as Other Expense — check the category` : undefined,
@@ -687,4 +711,4 @@ function loyverseClash(existingRows, entries) {
   return null;
 }
 
-module.exports = { ID_COL, DELETED_TAB, isImported, rowIdOf, deletedKeys, dropDeleted, deletedEntry, planCounts, COUNT_FROM, TAG, TIMEZONE, lvGetAll, lvPost, localDate, localTime, addDays, mapStores, mapDevices, shopResolver, neighbourAccounts, dailyTotals, cardReceipts, isQr, QR_TO_BANK_FROM, planSync, planMovements, planFees, FEE_CATEGORY, FEE_SHOPS, loyverseClash, payoutClash };
+module.exports = { ID_COL, DELETED_TAB, isImported, rowIdOf, deletedKeys, dropDeleted, deletedEntry, planCounts, COUNT_FROM, TAG, TIMEZONE, lvGetAll, lvPost, localDate, localTime, addDays, mapStores, mapDevices, shopResolver, neighbourAccounts, dailyTotals, cardReceipts, isQr, isCard, classifyMovement, QR_TO_BANK_FROM, planSync, planMovements, planFees, FEE_CATEGORY, FEE_SHOPS, loyverseClash, payoutClash };

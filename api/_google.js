@@ -363,7 +363,60 @@ async function lastSync(sheets) {
   }
 }
 
+// ---- one Loyverse import at a time ----
+// The 6 AM job and Refresh (or Check Loyverse) both read Master Entry, decide which rows to
+// add, then write them at the first empty row. Two running at once would both add the same
+// new rows (audit, 12 Dec 2026). So an import first writes its name into the "Import Lock"
+// tab (cell A1:C1: when, id, who), waits a moment and reads it back: only the one whose id is
+// still there goes ahead. A lock older than IMPORT_LOCK_MS is from a run that died (an import
+// can run at most 60 seconds) and is taken over. The tab is made on first use.
+const IMPORT_LOCK = 'Import Lock';
+const IMPORT_LOCK_MS = 90 * 1000;
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+async function readImportLock(sheets) {
+  try {
+    const resp = await sheets.spreadsheets.values.get({ spreadsheetId: SHEET_ID, range: `'${IMPORT_LOCK}'!A1:C1` });
+    const r = (resp.data.values || [])[0] || [];
+    return r[1] ? { at: Date.parse(r[0]) || 0, id: String(r[1]), who: String(r[2] || '') } : null;
+  } catch (err) {
+    if (!/Unable to parse range/i.test(err.message || '')) throw err;
+    await sheets.spreadsheets.batchUpdate({ spreadsheetId: SHEET_ID, requestBody: { requests: [{ addSheet: { properties: { title: IMPORT_LOCK } } }] } });
+    return null;
+  }
+}
+const writeImportLock = (sheets, values) => sheets.spreadsheets.values.update({
+  spreadsheetId: SHEET_ID, range: `'${IMPORT_LOCK}'!A1:C1`, valueInputOption: 'RAW', requestBody: { values: [values] },
+});
+
+// Returns { id } when this import may go ahead, or { busy: true, who } when another one is
+// running. waitMs: how long to keep trying (the 6 AM job waits; Refresh doesn't).
+async function takeImportLock(sheets, who, { waitMs = 0, settleMs = 1200, now = Date.now } = {}) {
+  const id = Math.random().toString(36).slice(2, 10) + now().toString(36);
+  const until = now() + waitMs;
+  for (;;) {
+    const cur = await readImportLock(sheets);
+    if (!cur || now() - cur.at >= IMPORT_LOCK_MS) {
+      await writeImportLock(sheets, [new Date(now()).toISOString(), id, who]);
+      await sleep(settleMs);
+      const after = await readImportLock(sheets);
+      if (after && after.id === id) return { id };
+      if (now() >= until) return { busy: true, who: (after && after.who) || '' };
+    } else if (now() >= until) return { busy: true, who: cur.who };
+    await sleep(Math.min(5000, Math.max(0, until - now())));
+  }
+}
+
+// Lets the next import run. Only clears the lock if it is still this import's.
+async function releaseImportLock(sheets, lock) {
+  if (!lock || !lock.id) return;
+  try {
+    const cur = await readImportLock(sheets);
+    if (cur && cur.id === lock.id) await writeImportLock(sheets, ['', '', '']);
+  } catch (err) { console.error('Import lock:', err.message); }   // it runs out by itself
+}
+
 // Shown when a save would go past the bottom of Master Entry.
 const sheetFullError = (lastRow) => `Master Entry is full (row ${lastRow}). Add more rows at the bottom of the sheet, copying the last row's formulas.`;
 
-module.exports = { askScript, loginOfToken, isOwnerRequest, OFFICE, DRAWER, checkDrawer, rowMismatch, verifyWritten, appendMasterRows, masterSheetId, logSync, lastSync, SHEET_ID, MOCK, MOCK_CUSTOMER_SHOPS, getSheetsClient, currentPin, checkPin, serialToDate, num, readMasterEntry, sheetFullError, customerShopMap, creditShopError };
+module.exports = { takeImportLock, releaseImportLock, IMPORT_LOCK_MS, askScript, loginOfToken, isOwnerRequest, OFFICE, DRAWER, checkDrawer, rowMismatch, verifyWritten, appendMasterRows, masterSheetId, logSync, lastSync, SHEET_ID, MOCK, MOCK_CUSTOMER_SHOPS, getSheetsClient, currentPin, checkPin, serialToDate, num, readMasterEntry, sheetFullError, customerShopMap, creditShopError };
