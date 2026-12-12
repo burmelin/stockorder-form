@@ -568,14 +568,23 @@ function deleteOrder(orderId, password) {
   if (!isEmployee(password)) {
     return { success: false, error: 'Wrong password.' };
   }
+  // Same lock as Done / edit, so an order can't be deleted while it is being completed
+  var lock = LockService.getScriptLock();
+  try { lock.waitLock(25000); } catch (e) { return { success: false, error: 'Server busy — please try again.' }; }
   try {
     var ss    = SpreadsheetApp.getActiveSpreadsheet();
     var sheet = ss.getSheetByName(ORDERS_TAB_NAME);
     if (!sheet || sheet.getLastRow() < 2) return { success: false, error: 'No orders found.' };
 
-    var data = sheet.getRange(2, 1, sheet.getLastRow() - 1, 1).getValues();
+    var cols = Math.min(14, sheet.getLastColumn());
+    var data = sheet.getRange(2, 1, sheet.getLastRow() - 1, cols).getValues();
     for (var i = 0; i < data.length; i++) {
       if (String(data[i][0]) === String(orderId)) {
+        // A sent order already took stock off Palladium (and may have added it to a shop in
+        // Loyverse): deleting its row would leave no record of where those pieces went.
+        if (String(data[i][8]) === 'Completed') return { success: false, error: 'This order was already sent, so it can no longer be deleted.' };
+        var lv = String(data[i][13] || '');
+        if (/^(Adding|Added)/.test(lv)) return { success: false, error: 'This order is being added to the shop\'s stock, so it can no longer be deleted.' };
         sheet.deleteRow(i + 2);
         return { success: true };
       }
@@ -583,6 +592,8 @@ function deleteOrder(orderId, password) {
     return { success: false, error: 'Order not found.' };
   } catch (err) {
     return { success: false, error: err.toString() };
+  } finally {
+    lock.releaseLock();
   }
 }
 
@@ -2009,10 +2020,22 @@ function groupLeave(rows) {
 
 // Who's covering each shop on a day. Returns a sentence describing the gap, or null.
 // extraOff: an employee id to treat as off as well (the request being checked).
-function coverageGap(date, staff, leave, extraOff) {
+// A half day off only takes the person away for that half, so each half of the day is checked
+// on its own (two people off in different halves still leave the shop covered).
+// extraHalf: the half the request being checked is for ('' or missing = the whole day).
+function coverageGap(date, staff, leave, extraOff, extraHalf) {
+  var first = coverageGapAt(date, staff, leave, extraOff, extraHalf, 'morning');
+  var second = coverageGapAt(date, staff, leave, extraOff, extraHalf, 'afternoon');
+  if (first && second) return first === second ? first : first + ' (first half), and ' + second + ' (second half)';
+  if (first) return first + ' (first half of the day)';
+  if (second) return second + ' (second half of the day)';
+  return null;
+}
+function coverageGapAt(date, staff, leave, extraOff, extraHalf, half) {
+  var covers = function(h) { return !h || h === half; };
   var off = function(s) {
-    return (s.dayOffRule === 'fixed' && s.fixedDayOff === weekdayOf(date)) || s.id === extraOff
-      || leave.some(function(l) { return l.staffId === s.id && l.date === date && isActiveLeave(l); });
+    return (s.dayOffRule === 'fixed' && s.fixedDayOff === weekdayOf(date)) || (s.id === extraOff && covers(extraHalf))
+      || leave.some(function(l) { return l.staffId === s.id && l.date === date && isActiveLeave(l) && covers(l.half); });
   };
   var has = function(s, p) { return s.places.indexOf(p) > -1; };
   var bicasso = staff.filter(function(s) { return (has(s, 'Bicasso 1') || has(s, 'Bicasso 2')) && !has(s, 'Palladium'); });
@@ -2028,7 +2051,7 @@ function coverageGap(date, staff, leave, extraOff) {
       return 'Nana would have nobody on ' + prettyDay(date) + (cover.length ? ': no warehouse employee who covers Nana is free' : ': no warehouse employee is set up to cover Nana');
     }
     if (warehouse.filter(function(s) { return !off(s); }).length < 2) {
-      return 'Nana would have nobody on ' + prettyDay(date) + ': covering her would leave the warehouse empty';
+      return 'Nana would have nobody on ' + prettyDay(date) + ': covering Nana would leave the warehouse empty';
     }
   }
   return null;
@@ -2185,12 +2208,12 @@ function leaveRequest(b, type, dates, reason, half) {
       // Staff choose the day only if the shops stay covered; check one day at a time, together
       var planned = leave.slice();
       for (var k = 0; k < dates.length; k++) {
-        var gap = coverageGap(dates[k], staff, planned, s.id);
+        var gap = coverageGap(dates[k], staff, planned, s.id, half);
         if (gap) return { success: false, error: (dates.length > 1 ? prettyDay(dates[k]) + ' is taken: ' : 'That day is taken: ') + gap + '. Choose other days.' };
-        planned.push({ staffId: s.id, date: dates[k], status: 'Pending' });
+        planned.push({ staffId: s.id, date: dates[k], status: 'Pending', half: half });
       }
     } else {
-      for (var m = 0; m < dates.length && !warning; m++) warning = coverageGap(dates[m], staff, leave, s.id);
+      for (var m = 0; m < dates.length && !warning; m++) warning = coverageGap(dates[m], staff, leave, s.id, half);
     }
     var sh = leaveSheet(ss), now = new Date(), start = sh.getLastRow() + 1;
     id = 'L' + Utilities.formatDate(now, Session.getScriptTimeZone(), 'yyMMdd') + '-' + Utilities.getUuid().slice(0, 4).toUpperCase();
@@ -2314,8 +2337,8 @@ function ownerLeaveCheck(staff, leave, staffId, type, dates, half, earliest) {
   }
   var planned = leave.slice(), gap = null;
   for (var k = 0; k < dates.length; k++) {
-    gap = gap || coverageGap(dates[k], staff, planned, s.id);
-    planned.push({ staffId: s.id, date: dates[k], status: 'Approved' });
+    gap = gap || coverageGap(dates[k], staff, planned, s.id, half);
+    planned.push({ staffId: s.id, date: dates[k], status: 'Approved', half: half });
   }
   if (gap) warnings.push(gap);
   return { s: s, dates: dates, half: half, amount: amount, warnings: warnings };
