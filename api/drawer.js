@@ -78,7 +78,7 @@ function planRow(b, rows, day, by) {
   const [y, m, d] = day.split('-').map(Number);
   const date = `${m}/${d}/${y}`;
   const enteredBy = by === 'Owner' ? 'App' : BY;
-  const row = (customer, category, f, g, h, j, notes) => [date, DRAWER, customer, category, null, f || '', g || '', h || '', '', j || '', enteredBy, notes, null, null, '']; // O: no Loyverse ID
+  const row = (customer, category, f, g, h, j, notes) => [date, DRAWER, customer, category, null, f || '', g || '', h || '', '', j || '', enteredBy, notes];
 
   // "Collection Sonu" typed as an expense is really cash given to the office (11 Dec, row 924)
   if (b.kind === 'expense' && /^\s*collect/i.test(String(b.note || ''))) {
@@ -164,7 +164,7 @@ module.exports = async function handler(req, res) {
       if (plan.error) return res.status(400).json({ error: plan.error });
       if (plan.already) return res.json({ ok: true, already: true });
       if (nextRow > lastRow) return res.status(500).json({ error: sheetFullError(lastRow) });
-      const values = [plan.values];
+      const values = [[...plan.values, null, null, '']]; // M, N untouched; O: no Loyverse ID
       await sheets.spreadsheets.values.update({
         spreadsheetId: SHEET_ID, range: `'Master Entry'!A${nextRow}:O${nextRow}`,
         valueInputOption: 'USER_ENTERED', requestBody: { values },
