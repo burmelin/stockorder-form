@@ -17,7 +17,7 @@
 // updated in place on the next run, never duplicated. A Loyverse row someone corrected
 // by hand in the sheet is kept as it is (see planSync / planMovements). Vercel Cron calls it daily
 // (see vercel.json) with "Authorization: Bearer $CRON_SECRET".
-const { verifyWritten, logSync, SHEET_ID, MOCK, MOCK_CUSTOMER_SHOPS, getSheetsClient, currentPin, checkPin, readMasterEntry, sheetFullError, customerShopMap } = require('./_google');
+const { verifyWritten, appendMasterRows, logSync, SHEET_ID, MOCK, MOCK_CUSTOMER_SHOPS, getSheetsClient, currentPin, checkPin, readMasterEntry, sheetFullError, customerShopMap } = require('./_google');
 const { TAG, TIMEZONE, lvGetAll, localDate, addDays, mapStores, mapDevices, shopResolver, neighbourAccounts, dailyTotals, planSync, planMovements, planFees, planCounts } = require('./_loyverse');
 const { DEPOSITS_TAB, depositsFromRows, learnedRate } = require('./_cardfees');
 
@@ -149,15 +149,18 @@ module.exports = async function handler(req, res) {
     const endRow = nextRow + toAdd.length - 1;
     if (toAdd.length && endRow > lastRow) return res.status(500).json({ error: sheetFullError(lastRow) });
 
-    const data = toUpdate.map((p) => ({ range: `'Master Entry'!A${p.row}:L${p.row}`, values: [rowFor(p)] }));
-    if (toAdd.length) data.push({ range: `'Master Entry'!A${nextRow}:L${endRow}`, values: toAdd.map(rowFor) });
-    await sheets.spreadsheets.values.batchUpdate({
-      spreadsheetId: SHEET_ID,
-      requestBody: { valueInputOption: 'USER_ENTERED', data },
-    });
-    toAdd.forEach((p, i) => { p.row = nextRow + i; });
+    // Rows already in the sheet are updated where they are; new rows are appended, so Google
+    // picks their place and a staff save at the same moment can't land on the same row.
+    if (toUpdate.length) {
+      await sheets.spreadsheets.values.batchUpdate({
+        spreadsheetId: SHEET_ID,
+        requestBody: { valueInputOption: 'USER_ENTERED', data: toUpdate.map((p) => ({ range: `'Master Entry'!A${p.row}:L${p.row}`, values: [rowFor(p)] })) },
+      });
+    }
     if (toAdd.length) {
-      const lost = await verifyWritten(sheets, nextRow, toAdd.map(rowFor));
+      const { startRow } = await appendMasterRows(sheets, toAdd.map(rowFor));
+      toAdd.forEach((p, i) => { p.row = startRow + i; });
+      const lost = await verifyWritten(sheets, startRow, toAdd.map(rowFor));
       if (lost) throw new Error(lost + ' (the next import adds them again)');
     }
 
