@@ -486,7 +486,7 @@ async function loadBankExtras(r) {
   const days = (Date.parse(to) - Date.parse(from)) / 86400000;
   const split = days > 30
     ? Promise.resolve(notes.push('Pick 31 days or fewer to see card vs QR and the bank fee'))
-    : api(`/api/card-receipts?from=${from}&to=${to}`).then(async (resp) => {
+    : api(`/api/bank-deposits?receipts=1&from=${from}&to=${to}`).then(async (resp) => {
       const data = await resp.json();
       if (!resp.ok) throw new Error(data.error || 'Server error');
       const byDate = new Map();
@@ -552,7 +552,7 @@ const CARD_RECEIPTS = new Map();
 async function loadCardReceipts(date) {
   if (CARD_RECEIPTS.has(date)) return CARD_RECEIPTS.get(date);
   const p = (async () => {
-    const resp = await api(`/api/card-receipts?from=${date}&to=${date}`);
+    const resp = await api(`/api/bank-deposits?receipts=1&from=${date}&to=${date}`);
     const data = await resp.json();
     if (!resp.ok) throw new Error(data.error || 'Server error');
     return data.receipts;
