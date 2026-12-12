@@ -7,7 +7,7 @@
 //      in the drawer between shifts, so any gap means money left (or was typed wrong) without
 //      a Paid out.
 // A shift belongs to the Thai date it was opened (Nana opens 13:00 and closes after midnight).
-const { lvGetAll, localDate, localTime, addDays, mapDevices, TIMEZONE } = require('./_loyverse');
+const { lvGetAll, localDate, localTime, addDays, mapStores, mapDevices, TIMEZONE } = require('./_loyverse');
 
 const SHOPS = ['Bicasso 1', 'Bicasso 2', 'Nana', 'Palladium'];
 // names as the owner sees them: Loyverse's "Burmelin" store is Bicasso 1 (owner, 7 Dec 2026)
@@ -22,10 +22,15 @@ const num = (v) => Math.round((Number(v) || 0) * 100) / 100;
 function buildCash({ stores, devices, employees, shifts, from, to, storeShop, tz = TIMEZONE }) {
   const storeName = new Map((stores || []).map((s) => [s.id, s.name]));
   const { map: deviceShop } = mapDevices(devices, SHOPS);
+  // A store goes to the shop the daily import gives it (mapStores: LOYVERSE_STORE_MAP, then the
+  // exact name), so Cash check and Finance can't split (audit #21); storeShop(name) only for a
+  // store the import doesn't know.
+  const importShop = mapStores(stores || [], SHOPS).map;
   const deviceName = new Map((devices || []).map((d) => [d.id, d.name]));
   const who = new Map((employees || []).map((e) => [e.id, e.name]));
   const nameOf = (id) => (id && who.get(id)) || '';
-  const sheetShopOf = (s) => (s.pos_device_id && deviceShop.get(s.pos_device_id)) || storeShop(storeName.get(s.store_id) || '') || '';
+  const sheetShopOf = (s) => (s.pos_device_id && deviceShop.get(s.pos_device_id)) || importShop.get(s.store_id)
+    || storeShop(storeName.get(s.store_id) || '') || '';
   const shopOf = (s) => SHOW[sheetShopOf(s)] || sheetShopOf(s);
 
   // oldest first, so each shift can see the one before it on the same POS

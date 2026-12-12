@@ -1,32 +1,34 @@
 /* Burmelin Finance mobile app */
 
-// ---- money field definitions per category (kept in sync with api/transaction.js) ----
-const RULES = {
-  'Retail Sale':               { fields: ['cashIn', 'bankIn'],  hint: 'Cash sales in Cash In, card/QR sales in Bank In. One row per shop per day.' },
-  'Bank Received':             { fields: ['bankIn'],            hint: 'Money that arrived directly in the bank account.' },
-  'Scan / QR Payment':         { fields: ['bankIn'],            hint: 'QR payment received at the shop (goes to the shared bank).' },
-  'Credit Sale':               { fields: ['creditAmount'],      hint: 'Office → customer: goods given on credit, their debt goes UP. No cash moves now.' },
-  'Customer Payment':          { fields: ['cashIn', 'bankIn'],  hint: 'Customer → Office: they pay their debt DOWN. Cash In if cash, Bank In if transfer.' },
-  'Credit Opening Balance':    { fields: ['creditAmount'],      hint: 'The debt a customer ALREADY owes when you start tracking. Sets their starting balance (recorded as a credit sale, noted “Opening balance”).' },
-  'Supplier Pay':              { fields: ['cashOut', 'bankOut'], hint: 'Paying for stock/production. Use whichever account it left from.' },
-  'Salary':                    { fields: ['cashOut', 'bankOut'], hint: 'Monthly staff salary. If paid from your cash at home, use Shop = Office.' },
-  'Wages':                     { fields: ['cashOut', 'bankOut'], hint: 'Daily helpers or casual staff.' },
-  'Commission':                { fields: ['cashOut', 'bankOut'], hint: 'Staff performance bonuses.' },
-  'Rent':                      { fields: ['cashOut', 'bankOut'], hint: 'Shop, warehouse or office rent.' },
-  'Gov Tax':                   { fields: ['cashOut', 'bankOut'], hint: 'Government taxes and fees.' },
-  'Home Expenses':             { fields: ['cashOut', 'bankOut'], hint: 'House costs: groceries, gas, cleaning… Easiest from Home → Home expense (type + amount). One line a day on the statement.' },
-  'Other Expense':             { fields: ['cashOut', 'bankOut'], hint: 'Small daily costs — tea, water, ice…' },
-  'Electricity':               { fields: ['cashOut', 'bankOut'], hint: 'Office / house electricity. One entry a month. Shop = Office.' },
-  'Drawer Float':              { fields: ['cashIn', 'cashOut'], hint: 'Cash given from Office to the Palladium drawer. Easiest from Home → Give cash to Palladium.' },
-  'Card Fee':                  { fields: ['bankOut'],           hint: 'The bank’s fee on card sales. The Loyverse import adds it for Bicasso every day (an estimate); change it here only if you know the real fee.' },
-  'Collection (to Palladium)': { fields: ['cashOut'],           hint: 'You physically take cash FROM this shop’s drawer to Office (home). Shop = the shop you collected from. The dashboard adds it to Office Cash automatically.' },
-  'Cash to Bank Deposit':      { fields: ['cashOut', 'bankIn'], hint: 'Depositing drawer cash into the bank: fill BOTH Cash Out and Bank In with the same amount.' },
-  'Bank to Cash (ATM)':        { fields: ['cashIn', 'bankOut'], hint: 'ATM withdrawal into a shop’s till: fill BOTH Cash In and Bank Out.' },
-  'Collection to Bank':        { fields: ['cashOut', 'bankIn'], hint: 'Office cash deposited to the bank: fill BOTH Cash Out and Bank In.' },
-  'Opening Balance':           { fields: ['cashIn', 'bankIn'],  hint: 'Only when setting up a shop for the first time.' },
-  'Adjustment':                { fields: ['cashIn', 'bankIn', 'cashOut', 'bankOut'], hint: 'Fix a mismatch. If the real amount is HIGHER than the app, add it in Cash In / Bank In. If it is LOWER, put the difference in Cash Out / Bank Out. Always explain why in Notes.' },
+// ---- the hint shown for each category; which money boxes it uses comes from finance/rules.js ----
+const HINTS = {
+  'Retail Sale': 'Cash sales in Cash In, card/QR sales in Bank In. One row per shop per day.',
+  'Bank Received': 'Money that arrived directly in the bank account.',
+  'Scan / QR Payment': 'QR payment received at the shop (goes to the shared bank).',
+  'Credit Sale': 'Office → customer: goods given on credit, their debt goes UP. No cash moves now.',
+  'Customer Payment': 'Customer → Office: they pay their debt DOWN. Cash In if cash, Bank In if transfer.',
+  'Credit Opening Balance': 'The debt a customer ALREADY owes when you start tracking. Sets their starting balance (recorded as a credit sale, noted “Opening balance”).',
+  'Supplier Pay': 'Paying for stock/production. Use whichever account it left from.',
+  'Salary': 'Monthly staff salary. If paid from your cash at home, use Shop = Office.',
+  'Wages': 'Daily helpers or casual staff.',
+  'Commission': 'Staff performance bonuses.',
+  'Rent': 'Shop, warehouse or office rent.',
+  'Gov Tax': 'Government taxes and fees.',
+  'Home Expenses': 'House costs: groceries, gas, cleaning… Easiest from Home → Home expense (type + amount). One line a day on the statement.',
+  'Other Expense': 'Small daily costs — tea, water, ice…',
+  'Electricity': 'Office / house electricity. One entry a month. Shop = Office.',
+  'Drawer Float': 'Cash given from Office to the Palladium drawer. Easiest from Home → Give cash to Palladium.',
+  'Card Fee': 'The bank’s fee on card sales. The Loyverse import adds it for Bicasso every day (an estimate); change it here only if you know the real fee.',
+  'Collection (to Palladium)': 'You physically take cash FROM this shop’s drawer to Office (home). Shop = the shop you collected from. The dashboard adds it to Office Cash automatically.',
+  'Cash to Bank Deposit': 'Depositing drawer cash into the bank: fill BOTH Cash Out and Bank In with the same amount.',
+  'Bank to Cash (ATM)': 'ATM withdrawal into a shop’s till: fill BOTH Cash In and Bank Out.',
+  'Collection to Bank': 'Office cash deposited to the bank: fill BOTH Cash Out and Bank In.',
+  'Opening Balance': 'Only when setting up a shop for the first time.',
+  'Adjustment': 'Fix a mismatch. If the real amount is HIGHER than the app, add it in Cash In / Bank In. If it is LOWER, put the difference in Cash Out / Bank Out. Always explain why in Notes.',
 };
-const NEEDS_CUSTOMER = ['Credit Sale', 'Customer Payment', 'Credit Opening Balance'];
+// 'Credit Opening Balance' is a screen-only choice, saved as a Credit Sale noted “Opening balance”
+const RULES = Object.fromEntries(Object.keys(HINTS).map((c) => [c, { fields: c === 'Credit Opening Balance' ? ['creditAmount'] : MoneyRules.FIELDS[c], hint: HINTS[c] }]));
+const NEEDS_CUSTOMER = MoneyRules.NEEDS_CUSTOMER.concat(['Credit Opening Balance']);
 const FIELD_LABELS = {
   cashIn: 'Cash In', bankIn: 'Bank In', cashOut: 'Cash Out', bankOut: 'Bank Out', creditAmount: 'Credit Sale Amount',
 };
@@ -1956,7 +1958,8 @@ function statementHtml(s) {
         <tr class="strong"><td>Shops</td><td></td><td></td><td class="num">${sgn(pf.shopsTotal)}</td></tr>
         <tr><td>Office (head office)${pf.office.sales ? '<br><span class="note">incl. wholesale credit sales</span>' : ''}</td><td class="num">${n0(pf.office.sales)}</td><td class="num">${n0(pf.office.costs)}</td><td class="num">${sgn(pf.office.profit)}</td></tr></tbody>
       <tfoot><tr><td>Company profit</td><td></td><td></td><td class="num">${sgn(pf.company)}</td></tr></tfoot>
-    </table>`;
+    </table>
+    ${Math.round(pf.short) ? `<p class="st-cats">Costs include cash count ${pf.short > 0 ? 'short' : 'over'} <b>${baht(Math.abs(pf.short))}</b> (${pf.shops.concat([{ shop: Statement.OFFICE, short: pf.office.short }]).filter((r) => Math.round(r.short)).map((r) => `${esc(Statement.label(r.shop))} ${r.short > 0 ? 'short' : 'over'} ${n0(Math.abs(r.short))}`).join(' · ')})</p>` : ''}`;
   const byCat = Object.entries(s.expByCat).sort((a, b) => b[1] - a[1]);
   const catLine = byCat.length > 1 ? `<p class="st-cats">${byCat.map(([c, v]) => `${esc(c)} <b>${baht(v)}</b>`).join(' · ')}</p>` : '';
 

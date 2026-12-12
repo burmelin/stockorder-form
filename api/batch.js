@@ -6,33 +6,9 @@ const { SHEET_ID, MOCK, getSheetsClient, checkPin, num, readMasterEntry, sheetFu
 const { loyverseClash, payoutClash } = require('./_loyverse');
 const { dateLockError } = require('./_datelock');
 
-// Which money fields each category is allowed to use (mirrors api/transaction.js)
-const RULES = {
-  'Retail Sale': ['cashIn', 'bankIn'],
-  'Bank Received': ['bankIn'],
-  'Scan / QR Payment': ['bankIn'],
-  'Credit Sale': ['creditAmount'],
-  'Customer Payment': ['cashIn', 'bankIn'],
-  'Supplier Pay': ['cashOut', 'bankOut'],
-  'Salary': ['cashOut', 'bankOut'],
-  'Wages': ['cashOut', 'bankOut'],
-  'Commission': ['cashOut', 'bankOut'],
-  'Rent': ['cashOut', 'bankOut'],
-  'Gov Tax': ['cashOut', 'bankOut'],
-  'Home Expenses': ['cashOut', 'bankOut'],
-  'Electricity': ['cashOut', 'bankOut'],
-  'Other Expense': ['cashOut', 'bankOut'],
-  'Card Fee': ['bankOut'],
-  'Collection (to Palladium)': ['cashOut'],
-  'Cash to Bank Deposit': ['cashOut', 'bankIn'],
-  'Bank to Cash (ATM)': ['cashIn', 'bankOut'],
-  'Collection to Bank': ['cashOut', 'bankIn'],
-  'Opening Balance': ['cashIn', 'bankIn'],
-  'Drawer Float': ['cashIn', 'cashOut'],   // Office Cash -> Palladium drawer: two rows, see api/drawer.js
-  'Adjustment': ['cashIn', 'bankIn', 'cashOut', 'bankOut'],
-};
-
-const NEEDS_CUSTOMER = ['Credit Sale', 'Customer Payment'];
+// Which money fields each category may use, and which need a customer: one list for the
+// screens and the server (finance/rules.js)
+const { FIELDS: RULES, NEEDS_CUSTOMER } = require('../finance/rules');
 
 // Validate + normalise one incoming entry. Returns { row } (a 12-cell A-L array with
 // null at E) or { error } describing the first problem found.

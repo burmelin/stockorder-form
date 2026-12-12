@@ -21,6 +21,11 @@
   // Sheet shop names kept from before 15 Nov 2026 (see api/_google.js): "Palladium" is the
   // owner's Office Cash, "Warehouse" is the Palladium manager's drawer. Screens show labels.
   const OFFICE = 'Palladium';
+  // Cash count gaps the daily import books (api/_loyverse.js planCounts) as Adjustment rows:
+  // "Cash count short ฿50 …", "Cash count over ฿20 …" and "Starting cash ฿X is ฿Y less/more …".
+  // Money really lost or found in a drawer, so profit counts them (audit #19, 12 Dec 2026).
+  const COUNT_GAP = /^(cash count (over|short)|starting cash )/i;
+  const isCountGap = (t) => t.category === 'Adjustment' && COUNT_GAP.test(String(t.notes || '').trim());
   const LABELS = { Palladium: 'Office', Warehouse: 'Palladium' };
   const label = (shop) => LABELS[shop] || shop;
   const CAT_LABELS = { 'Collection (to Palladium)': 'Collection (to Office)' };
@@ -32,6 +37,7 @@
     cash: 0, cashSales: 0, payIn: 0, collIn: 0, otherIn: 0,
     expCash: 0, expBank: 0, collOut: 0, toBank: 0, otherOut: 0,
     bankSales: 0, bankOtherIn: 0, bankOut: 0, cardFee: 0, credit: 0,
+    short: 0,   // cash count short − over in the period (part of otherOut / otherIn too)
   });
 
   function build(tx, lists, from, to) {
@@ -93,6 +99,7 @@
       if (cat === CARD_FEE) p.cardFee += t.bankOut; else p.bankOut += t.bankOut;
       if (cat !== CARD_FEE && expenseCats.has(cat)) p.expBank += t.bankOut;
       if (cat === 'Credit Sale' && !isOpeningCredit) p.credit += t.creditAmount;
+      if (isCountGap(t)) p.short += t.cashOut - t.cashIn;
 
       // daily sales (cash + card/QR + credit)
       const sale = (SALES.includes(cat) ? t.cashIn + t.bankIn : 0) + (cat === 'Credit Sale' && !isOpeningCredit ? t.creditAmount : 0);
@@ -136,15 +143,17 @@
     const salesCash = totals.cashSales, salesBank = totals.bankSales, salesCredit = totals.credit;
     // Profit (sales − costs) per shop; Office's own costs (house, rent, salaries paid from
     // home…) come off the shops' total to give the company's profit.
+    // Costs include the drawer's cash count short (less any over), shown as its own figure.
     const profitOf = (p) => {
       const sales = p.cashSales + p.bankSales + p.credit;
-      const costs = p.expCash + p.expBank + p.cardFee;
-      return { sales, costs, profit: sales - costs };
+      const costs = p.expCash + p.expBank + p.cardFee + p.short;
+      return { sales, costs, short: p.short, profit: sales - costs };
     };
     const profit = { shops: shops.filter((s) => s !== OFFICE).map((s) => ({ shop: s, ...profitOf(per[s]) })) };
     profit.shopsTotal = profit.shops.reduce((n, r) => n + r.profit, 0);
-    profit.office = shops.includes(OFFICE) ? profitOf(per[OFFICE]) : { sales: 0, costs: 0, profit: 0 };
+    profit.office = shops.includes(OFFICE) ? profitOf(per[OFFICE]) : { sales: 0, costs: 0, short: 0, profit: 0 };
     profit.company = profit.shopsTotal + profit.office.profit;
+    profit.short = profit.shops.reduce((n, r) => n + r.short, 0) + profit.office.short;
     const expByCat = {};
     for (const e of expenses) expByCat[e.category] = (expByCat[e.category] || 0) + e.cash + e.bank;
 
