@@ -110,3 +110,37 @@ test('statement: an unpaid sale counts as a sale on its day; the later payment i
   assert.strictEqual(s.per.Warehouse.cash, 900);
   assert.strictEqual(s.close.bank, 500);
 });
+
+test('given to office: a Collection (to Palladium) cash out from the drawer; "Collection Sonu" typed as an expense is saved the same way', () => {
+  const { planRow, COLLECTION } = require('../api/drawer');
+  const rows = [row({ row: 2, date: '2026-11-01', category: 'Drawer Float', cashIn: 3000, enteredBy: 'App' })];
+  const a = planRow({ kind: 'collection', amount: 1000, who: 'Sonu' }, rows, '2026-12-12', 'Palladium');
+  assert.deepStrictEqual(a.values, ['12/12/2026', 'Warehouse', '', COLLECTION, null, '', '', 1000, '', '', 'Palladium manager', 'Collection Sonu']);
+  const b = planRow({ kind: 'expense', amount: 1000, note: 'Collection Sonu' }, rows, '2026-12-12', 'Palladium');
+  assert.deepStrictEqual(b.values, a.values);
+  assert.match(planRow({ kind: 'collection', amount: 5000, who: 'Sonu' }, rows, '2026-12-12', 'Palladium').error, /only ฿3,000/);
+  assert.ok(planRow({ kind: 'collection', amount: 0 }, rows, '2026-12-12', 'Palladium').error);
+  // a normal expense is still an expense
+  assert.strictEqual(planRow({ kind: 'expense', amount: 50, note: 'Water' }, rows, '2026-12-12', 'Palladium').values[3], 'Other Expense');
+});
+
+test('given to office: drawer goes down, Office Cash goes up, company cash unchanged; drawer list says "Given to office"', () => {
+  const d = summarize([
+    row({ row: 2, date: '2026-11-01', category: 'Drawer Float', cashIn: 3000, enteredBy: 'App' }),
+    row({ row: 3, date: '2026-11-15', category: 'Collection (to Palladium)', cashOut: 1000, notes: 'Collection Sonu' }),
+  ], '2026-11-15');
+  assert.strictEqual(d.cash, 2000);
+  assert.deepStrictEqual(d.entries.map((e) => [e.what, e.amount, e.canDelete]), [['Given to office', -1000, true], ['Opening cash', 3000, false]]);
+
+  const t = (o) => ({ row: 1, date: '2026-11-15', customer: '', cashIn: 0, bankIn: 0, cashOut: 0, bankOut: 0, creditAmount: 0, notes: '', ...o });
+  const lists = { shops: ['Palladium', 'Warehouse'], customers: [], categories: [] };
+  const s = Statement.build([
+    t({ date: '2026-11-14', shop: 'Warehouse', category: 'Drawer Float', cashIn: 3000 }),
+    t({ date: '2026-11-14', shop: 'Palladium', category: 'Drawer Float', cashOut: 3000 }),
+    t({ shop: 'Warehouse', category: 'Collection (to Palladium)', cashOut: 1000 }),
+  ], lists, '2026-11-15', '2026-11-15');
+  assert.strictEqual(s.per.Warehouse.collOut, 1000);
+  assert.strictEqual(s.per.Palladium.collIn, 1000);
+  assert.strictEqual(s.close.cash, s.open.cash);
+  assert.strictEqual(s.expenses.length, 0);
+});

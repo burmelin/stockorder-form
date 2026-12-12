@@ -343,7 +343,7 @@ tbody tr:last-child td{border-bottom:none}
 .cd-hand{background:#fff;border:1px solid var(--line);border-radius:12px;padding:18px 16px;margin-bottom:12px;text-align:center}
 .cd-hand span{display:block;font-size:.66rem;font-weight:700;text-transform:uppercase;letter-spacing:.2em;color:var(--stone)}
 .cd-hand b{display:block;font-family:var(--f-display);font-size:2.4rem;line-height:1.1;margin-top:6px;color:var(--ink)}
-.cd-btns{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:12px}
+.cd-btns{display:grid;grid-template-columns:1fr 1fr 1fr;gap:10px;margin-bottom:12px}
 .cd-btns button{padding:16px 8px;border-radius:10px;border:1.5px solid var(--blue);background:#fff;color:var(--blue);font-weight:700;font-size:.95rem;cursor:pointer}
 .cd-btns button.on{background:var(--blue);color:#fff}
 .cd-form{background:#fff;border:1px solid var(--line);border-radius:12px;padding:14px;margin-bottom:12px}
@@ -2014,7 +2014,12 @@ function saleRemove(i) { if (SALE.stockDone) return; SALE.lines.splice(i, 1); pa
 function salePay(p) { SALE.pay = p; palRenderCash(); }
 function palRenderCash(msg) {
   var d = CASH_DATA, el = document.getElementById('cash-content');
-  var form = CASH_KIND === 'sale' ? saleFormHtml() : CASH_KIND !== 'expense' ? '' : '<div class="cd-form">'
+  var form = CASH_KIND === 'sale' ? saleFormHtml() : CASH_KIND === 'office' ? '<div class="cd-form">'
+    + '<p class="cd-hint">Cash you hand over to take to the office. It leaves your drawer and goes to Office Cash. It is not an expense.</p>'
+    + '<input id="cd-amount" type="number" inputmode="numeric" min="1" placeholder="Amount ฿">'
+    + '<input id="cd-note" type="text" maxlength="40" placeholder="Who took it? e.g. Sonu" value="Sonu">'
+    + '<button class="cd-save" id="cd-save" onclick="palSaveCash()">Save · given to office</button></div>'
+    : CASH_KIND !== 'expense' ? '' : '<div class="cd-form">'
     + '<input id="cd-amount" type="number" inputmode="numeric" min="1" placeholder="Amount ฿">'
     + '<input id="cd-note" type="text" maxlength="120" placeholder="What for? e.g. water, taxi">'
     + '<button class="cd-save" id="cd-save" onclick="palSaveCash()">Save expense</button></div>';
@@ -2034,12 +2039,13 @@ function palRenderCash(msg) {
   }).join('');
   el.innerHTML = '<div class="cd-hand"><span>Cash in hand</span><b>' + cashBaht(d.cash) + '</b></div>'
     + '<div class="cd-btns"><button class="' + (CASH_KIND === 'sale' ? 'on' : '') + '" onclick="palCashKind(\'sale\')">+ Sale</button>'
-    + '<button class="' + (CASH_KIND === 'expense' ? 'on' : '') + '" onclick="palCashKind(\'expense\')">− Expense</button></div>'
+    + '<button class="' + (CASH_KIND === 'expense' ? 'on' : '') + '" onclick="palCashKind(\'expense\')">− Expense</button>'
+    + '<button class="' + (CASH_KIND === 'office' ? 'on' : '') + '" onclick="palCashKind(\'office\')">→ Office</button></div>'
     + form + (msg ? '<p class="cd-msg">' + lvEsc(msg) + '</p>' : '')
     + (unpaid ? '<div class="rp-title" style="margin:16px 2px 8px">Not paid yet<span class="rp-sub">' + cashBaht(d.unpaidTotal) + ' owed</span></div><div class="cd-list">' + unpaid + '</div>' : '')
     + '<div class="rp-title" style="margin:16px 2px 8px">This month</div>'
     + (rows ? '<div class="cd-list">' + rows + '</div>' : '<p class="cd-msg">Nothing yet this month.</p>');
-  if (CASH_KIND === 'expense') { var a = document.getElementById('cd-amount'); if (a) a.focus(); }
+  if (CASH_KIND === 'expense' || CASH_KIND === 'office') { var a = document.getElementById('cd-amount'); if (a) a.focus(); }
 }
 // Notes of an unpaid sale: "<items> · <who> · Ref PS…"
 function oweParts(notes) { var p = String(notes || '').split(' · '); if (/^Ref /.test(p[p.length - 1])) p.pop(); return p; }
@@ -2068,13 +2074,15 @@ function palSaveCash() {
   var amount = parseFloat(document.getElementById('cd-amount').value) || 0;
   var note = document.getElementById('cd-note').value.trim();
   if (!(amount > 0)) { alert('Type the amount'); return; }
-  if (!note) { alert('Write what the money was for'); return; }
-  var btn = document.getElementById('cd-save');
+  var office = CASH_KIND === 'office';
+  if (!office && !note) { alert('Write what the money was for'); return; }
+  var btn = document.getElementById('cd-save'), label = btn.textContent;
   btn.disabled = true; btn.textContent = 'Saving…';
-  cashFetch('POST', { kind: 'expense', amount: amount, note: note }).then(function() {
+  var body = office ? { kind: 'collection', amount: amount, who: note } : { kind: 'expense', amount: amount, note: note };
+  cashFetch('POST', body).then(function() {
     CASH_KIND = '';
-    return cashFetch('GET').then(function(d) { CASH_DATA = d; palRenderCash('Expense saved: ' + cashBaht(amount)); });
-  }).catch(function(e) { btn.disabled = false; btn.textContent = 'Save expense'; alert('Not saved: ' + e.message); });
+    return cashFetch('GET').then(function(d) { CASH_DATA = d; palRenderCash((office ? 'Given to office: ' : 'Expense saved: ') + cashBaht(amount)); });
+  }).catch(function(e) { btn.disabled = false; btn.textContent = label; alert('Not saved: ' + e.message); });
 }
 // Stock first (a retry with the same saleId never takes pieces twice), then the money (the
 // server also skips a second save with the same saleId).
@@ -3244,7 +3252,7 @@ var HELP = [{"g": "pos","shops": ["b","n"],"t": ["Exchange: same price (other si
   {"g": "app", "shops": ["n"], "t": ["Send stock to Burmelin", "Burmelin သို့ ပစ္စည်းပို့ခြင်း"], "steps": [["Bottom bar **My Store** → **Send to Burmelin**.", "အောက်ခြေ **My Store** → **Send to Burmelin**။"], ["Search the code, then tap each size you put in the bag. Tap again for one more.", "ကုဒ်ကို ရှာပြီး အိတ်ထဲထည့်သော ဆိုဒ်တိုင်းကို နှိပ်ပါ။ နောက်တစ်ခုအတွက် ထပ်နှိပ်ပါ။"], ["Check the **Bag for Burmelin**, then **Send** → **Yes, send**.", "**Bag for Burmelin** ကို စစ်ပြီး **Send** → **Yes, send** နှိပ်ပါ။"], ["Loyverse changes at once: do not change it by hand. Send the bag the same day.", "Loyverse က ချက်ချင်း ပြောင်းပါသည်။ ကိုယ်တိုင် မပြင်ရပါ။ အိတ်ကို အဲ့နေ့မှာပဲ ပို့ပါ။"], ["The other shop types nothing. Both shops see it under **Last moves**.", "တစ်ဖက်ဆိုင်က ဘာမှ ရိုက်စရာမလိုပါ။ ဆိုင်နှစ်ဆိုင်လုံး **Last moves** တွင် မြင်ရပါမည်။"], ["Sent the wrong piece? The other shop sends it back with its own **Send** button. Do not fix Loyverse by hand.", "မှားပို့မိရင် တစ်ဖက်ဆိုင်က သူ့ **Send** ခလုတ်နဲ့ ပြန်ပို့ပါ။ Loyverse ကို ကိုယ်တိုင် မပြင်ပါနှင့်။"]]},
   {"g": "app","shops": ["p"],"t": ["Send a shop order","ဆိုင် order ပို့ခြင်း"],"steps": [["Bottom bar **Orders** → **Pending**. Open the order.","အောက်ခြေ **Orders** → **Pending**။ order ကို ဖွင့်ပါ။"],["Pack it. Change anything with **Edit** → **💾 Save**. **Invoice** prints the list.","ထုပ်ပိုးပါ။ ပြင်ရန် **Edit** → **💾 Save**။ **Invoice** က စာရင်းကို print ထုတ်သည်။"],["Burmelin or Nana order: tap **Send to Store**. Other orders: **Mark Done**.","Burmelin သို့မဟုတ် Nana order: **Send to Store** နှိပ်ပါ။ အခြား order: **Mark Done**။"]]},
   {"g": "app","shops": ["p"],"t": ["Check a shop order reached Loyverse","ဆိုင် order Loyverse ထဲ ရောက်မရောက် စစ်ခြင်း"],"steps": [["**✓ Added to Burmelin in Loyverse** (or **Nana**) under the order = done.","order အောက်တွင် **✓ Added to Burmelin in Loyverse** (သို့မဟုတ် **Nana**) = ပြီးပါပြီ။"],["**Adding to Loyverse…** = wait. If it stays, call the owner. Do not add by hand.","**Adding to Loyverse…** = စောင့်ပါ။ ကြာနေရင် ပိုင်ရှင်ကို ခေါ်ပါ။ ကိုယ်တိုင် မထည့်ပါနှင့်။"],["**Not added to Loyverse** = tap **Add to Loyverse** once.","**Not added to Loyverse** = **Add to Loyverse** ကို တစ်ကြိမ် နှိပ်ပါ။"]]},
-  {"g": "app","shops": ["p"],"t": ["Record a sale","အရောင်း မှတ်ခြင်း"],"steps": [["Bottom bar **Cash** → **+ Sale**.","အောက်ခြေ **Cash** → **+ Sale**။"],["Pick item, colour, size; set quantity and price per piece → **Add to sale**. More items: **Add another item**.","ပစ္စည်း၊ အရောင်၊ ဆိုဒ် ရွေး၊ အရေအတွက်နှင့် တစ်ခုဈေး ထည့် → **Add to sale**။ နောက်တစ်ခု: **Add another item**။"],["Choose **Cash**, **Bank** or **Not paid yet** (then type who will pay) → **Save sale**.","**Cash**၊ **Bank** သို့မဟုတ် **Not paid yet** (ပေးမည့်သူ နာမည်ရေး) ရွေး → **Save sale**။"],["When an unpaid customer pays: **Mark paid** → **Paid cash** or **Paid to bank**.","မပေးရသေးသူ ပေးတဲ့အခါ: **Mark paid** → **Paid cash** သို့မဟုတ် **Paid to bank**။"],["Spent drawer money? **− Expense** → **Save expense**.","ဗီရိုထဲက ငွေ သုံးရင် **− Expense** → **Save expense**။"]]},
+  {"g": "app","shops": ["p"],"t": ["Record a sale","အရောင်း မှတ်ခြင်း"],"steps": [["Bottom bar **Cash** → **+ Sale**.","အောက်ခြေ **Cash** → **+ Sale**။"],["Pick item, colour, size; set quantity and price per piece → **Add to sale**. More items: **Add another item**.","ပစ္စည်း၊ အရောင်၊ ဆိုဒ် ရွေး၊ အရေအတွက်နှင့် တစ်ခုဈေး ထည့် → **Add to sale**။ နောက်တစ်ခု: **Add another item**။"],["Choose **Cash**, **Bank** or **Not paid yet** (then type who will pay) → **Save sale**.","**Cash**၊ **Bank** သို့မဟုတ် **Not paid yet** (ပေးမည့်သူ နာမည်ရေး) ရွေး → **Save sale**။"],["When an unpaid customer pays: **Mark paid** → **Paid cash** or **Paid to bank**.","မပေးရသေးသူ ပေးတဲ့အခါ: **Mark paid** → **Paid cash** သို့မဟုတ် **Paid to bank**။"],["Spent drawer money? **− Expense** → **Save expense**.","ဗီရိုထဲက ငွေ သုံးရင် **− Expense** → **Save expense**။"],["Cash taken to the office (e.g. by Sonu)? **→ Office** → amount → **Save**. It is not an expense.","ရုံးသို့ ယူသွားသောငွေ (ဥပမာ Sonu)? **→ Office** → ငွေပမာဏ → **Save**။ စရိတ် မဟုတ်ပါ။"]]},
   {"g": "app", "shops": ["p"], "t": ["Take your salary or an advance", "လစာ / ကြိုထုတ်ငွေ ယူခြင်း"], "steps": [["Bottom bar **Cash** → **− Expense**. Type the amount.", "အောက်ခြေ **Cash** → **− Expense**။ ငွေပမာဏကို ရိုက်ထည့်ပါ။"], ["Your pay (salary + commission together): full name + Salary, e.g. **Phyoe Salary**. Advance: full name + Advance.", "သင့်လစာ (လစာ + commission ပေါင်း): နာမည်အပြည့် + Salary၊ ဥပမာ **Phyoe Salary**။ ကြိုထုတ်ငွေ: နာမည်အပြည့် + Advance။"], ["Other costs: write what it was, e.g. **Water**, **Taxi**. Then **Save expense**.", "အခြားစရိတ်: ဘာအတွက်လဲ ရေးပါ၊ ဥပမာ **Water**၊ **Taxi**။ ပြီးရင် **Save expense**။"]]},
   {"g": "app","shops": ["p"],"t": ["Recount warehouse stock","ဂိုဒေါင် stock ပြန်ရေခြင်း"],"steps": [["Bottom bar **Stock** → open the product → **✏️ Recount**.","အောက်ခြေ **Stock** → ပစ္စည်းဖွင့် → **✏️ Recount**။"],["Type the pieces on the shelf for each size you change.","ပြောင်းသော ဆိုဒ်တိုင်းအတွက် စင်ပေါ်က အရေအတွက် ရိုက်ပါ။"],["Pick why (**Recount**, **New delivery**, **Damaged**, **Found**, **Fix a mistake**) and **Who counted?**","အကြောင်းရင်း ရွေးပါ (**Recount**၊ **New delivery**၊ **Damaged**၊ **Found**၊ **Fix a mistake**) နှင့် **Who counted?**"],["Tap **Review** → check → **Save to Palladium Stock**. Every change is kept in **🕘 History**.","**Review** → စစ် → **Save to Palladium Stock**။ ပြောင်းလဲမှုတိုင်းကို **🕘 History** တွင် သိမ်းထားသည်။"]]},
   {"g": "app","shops": ["p"],"t": ["See shop stock","ဆိုင် stock ကြည့်ခြင်း"],"steps": [["Bottom bar **Retail** shows Burmelin and Nana stock from Loyverse.","အောက်ခြေ **Retail** တွင် Loyverse မှ Burmelin နှင့် Nana stock ကို ပြသည်။"],["Tap **Refresh** for the newest numbers.","နောက်ဆုံးနံပါတ်အတွက် **Refresh** နှိပ်ပါ။"]]},
