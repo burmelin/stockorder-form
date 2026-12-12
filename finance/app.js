@@ -1630,8 +1630,9 @@ function renderAdvances() {
   // off, and this month's advances with no name found
   const line = (it) => (it.earlier
     ? `${it.date ? fmtDate(it.date) + ' · ' : ''}from before tracking · “${esc(it.notes)}”`
+    : it.carried ? `took more salary than they should get in ${monthLabel(it.fromMonth)} (carried over)`
     : `${fmtDate(it.date)} · ${esc(it.shop)} · “${esc(String(it.notes).replace(/ · \d\d:\d\d$/, ''))}” · row ${it.row}`);
-  const owing = a.staff.filter((p) => p.owes || p.items.some((it) => it.thisMonth));
+  const owing = a.staff.filter((p) => p.owes || p.overpaid || p.items.some((it) => it.thisMonth));
   const html = owing.map((p) => p.items.map((it) => `
     <li><div class="row"><span class="name">${esc(p.name)}<span class="sub">${line(it)}${it.thisMonth || it.earlier ? '' : ' · earlier month'}</span></span>
       <span class="amount">${fmt(it.amount)}</span></div></li>`).join('')
@@ -1639,6 +1640,8 @@ function renderAdvances() {
       <span class="amount">−${fmt(p.earlierCuts)}</span></div></li>` : '')
     + (p.cut ? `<li><div class="row"><span class="name">${esc(p.name)}<span class="sub">paid back this payday (took less salary)</span></span>
       <span class="amount">−${fmt(p.cut)}</span></div></li>` : '')
+    + (p.overpaid ? `<li><div class="row"><span class="name">${esc(p.name)}<span class="sub">took more salary than they should get this month (owed from next month)</span></span>
+      <span class="amount">+${fmt(p.overpaid)}</span></div></li>` : '')
     + `<li><div class="row adv-owes-row"><span class="name">${esc(p.name)} owes</span><strong>${fmt(p.owesAfter)}</strong></div></li>`).join('')
     + a.unmatched.map((it) => `
     <li><div class="row adv-who"><span class="name"><span class="overdue">Whose advance?</span>
@@ -1760,8 +1763,11 @@ function paydayNow() {
     people.set(name, p);
   }
   return [...people.values()].map((p) => {
-    const q = { ...p, shouldGet: (p.salary || 0) + p.commission };
-    q.cut = payCut(q);
+    // A closed month keeps "should get" as it was when it was closed
+    const closed = ADV.closed && p.closedShouldGet != null;
+    const q = { ...p, shouldGet: closed ? p.closedShouldGet : (p.salary || 0) + p.commission };
+    q.cut = ADV.closed ? (p.cut || 0) : payCut(q);
+    q.overpaid = ADV.closed ? (p.overpaid || 0) : 0;
     return q;
   }).filter((p) => p.salary || p.owes || p.commission || p.took);
 }
@@ -1775,12 +1781,17 @@ function payRow(p) {
     ? `took ${fmt(p.took)} as salary · ${p.salaryItems.map((it) => `${shortDay(it.date)} ${esc(it.shop)}${p.salaryItems.length > 1 ? ' ' + fmt(it.amount) : ''}`).join(', ')}`
     : (running ? 'no salary taken yet' : 'no salary pay-out found');
   const adv = p.owes || p.taken
-    ? `advances: ${p.taken ? `took ${fmt(p.taken)} this month · ` : ''}owes ${fmt(p.owes)}` : '';
+    ? `advances: ${p.taken ? `took ${fmt(p.taken)} this month · ` : ''}owes ${fmt(p.owes)}${p.carriedIn ? ` (${fmt(p.carriedIn)} of it carried from ${monthLabel(prevMonth(ADV.month))}: took too much salary)` : ''}` : '';
   const diff = p.shouldGet - p.took;
   let check = '', cls = '';
   if (!p.took) { check = running ? '' : 'Ask them: no "Salary" pay-out in Loyverse for this month.'; cls = 'pay-flag'; }
   else if (diff === 0) { check = 'Took the right amount ✓'; cls = 'pay-flag'; }
-  else if (diff < 0) { check = `Took ${fmt(-diff)} more than they should get.`; cls = 'pay-flag'; }
+  else if (diff < 0) {
+    check = ADV.closed
+      ? `Took ${fmt(-diff)} more than they should get: carried to ${monthLabel(nextMonthOf(ADV.month))} as owed. Owes ${fmt(p.owes - p.cut + p.overpaid)} now.`
+      : `Took ${fmt(-diff)} more than they should get.${canClose() ? ' When you close the month, this is carried to next month as owed.' : ''}`;
+    cls = 'pay-flag';
+  }
   else if (p.cut) {
     check = `Took ${fmt(diff)} less: ${fmt(p.cut)} counts as advance paid back, owes ${fmt(p.owes - p.cut)} now.${diff > p.cut ? ` ${fmt(diff - p.cut)} more is still theirs to take.` : ''}`;
     cls = 'pay-flag';
@@ -1811,11 +1822,58 @@ function renderPayday() {
   $('payTotal').textContent = fmt(now.reduce((n, p) => n + p.shouldGet, 0));
   $('payTook').textContent = fmt(now.reduce((n, p) => n + p.took, 0));
   const tookAll = now.filter((p) => p.took).length;
-  $('payStatus').textContent = ADV.monthOver
+  renderPayClose(now);
+  $('payStatus').textContent = ADV.closed
+    ? `${monthLabel(ADV.month)} pay was closed on ${fmtDate(ADV.closed.closedOn)}. Salary taken after that counts for ${monthLabel(nextMonthOf(ADV.month))}.`
+    : ADV.monthOver
     ? `${monthLabel(ADV.month)} is over. ${tookAll} of ${now.length} took their salary.`
     : `${ADV.month === thisMonth() ? 'This month is still running: commission can still go up. ' : ''}Salary pay-outs on the 1st to the 5th of next month count for this month.`;
 }
 $('payWho').addEventListener('change', pickOwner);
+
+// ---- Close the month's pay ----
+// Once everyone has taken their pay, the owner closes the month: "should get" is kept as it is
+// now, salary taken after today counts for the next month, and anyone who took too much owes
+// the extra from next month on. Months close oldest first; the last closed one can be opened again.
+const prevMonth = (m) => { const [y, n] = m.split('-').map(Number); const d = new Date(y, n - 2, 1); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}`; };
+const nextMonthOf = (m) => { const [y, n] = m.split('-').map(Number); const d = new Date(y, n, 1); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}`; };
+const canClose = () => !!(ADV && !ADV.closed && ADV.closable && ADV.closable === ADV.month);
+function renderPayClose(now) {
+  const box = $('payClose');
+  if (ADV.closed) {
+    box.innerHTML = ADV.lastClosed === ADV.month
+      ? `<button type="button" id="payReopen" class="ghost-btn">Open ${esc(monthLabel(ADV.month))} pay again</button>` : '';
+  } else if (canClose()) {
+    const over = now.filter((p) => p.took > p.shouldGet).length;
+    box.innerHTML = `<p class="rule-hint">${over ? `${over} ${over === 1 ? 'person' : 'people'} took more than they should get: closing carries it to next month as owed.` : 'Close when everyone has taken their pay.'}</p>
+      <button type="button" id="payCloseBtn" class="ghost-btn">Close ${esc(monthLabel(ADV.month))} pay</button>`;
+  } else if (ADV.closable && ADV.closable < ADV.month && ADV.month >= ADV.cutsFrom) {
+    box.innerHTML = `<p class="rule-hint">Close ${esc(monthLabel(ADV.closable))} first.</p>`;
+  } else box.innerHTML = '';
+}
+$('payClose').addEventListener('click', async (e) => {
+  const btn = e.target.closest('button');
+  if (!btn || !ADV) return;
+  const month = ADV.month, label = monthLabel(month);
+  if (btn.id === 'payCloseBtn') {
+    const now = paydayNow();
+    if (!now) return;
+    const over = now.filter((p) => p.took > p.shouldGet).map((p) => `${p.name}: took ${fmt(p.took - p.shouldGet)} too much, owes it from next month`);
+    if (!confirm(`Close ${label} pay?\n\nSalary taken after today will count for ${monthLabel(nextMonthOf(month))}.${over.length ? '\n\n' + over.join('\n') : ''}\n\nOK = close, Cancel = not yet.`)) return;
+    btn.disabled = true;
+    try {
+      await saveJSON('/api/advances', 'POST', { kind: 'close', month, people: now.map((p) => ({ name: p.name, shouldGet: p.shouldGet, took: p.took })) });
+      loadAdvances(month);
+    } catch (err) { btn.disabled = false; $('payStatus').textContent = `Not closed: ${err.message}`; }
+  } else if (btn.id === 'payReopen') {
+    if (!confirm(`Open ${label} pay again?\n\nSalary taken after the closing day goes back to ${label} if it is the 1st to the 5th, and nothing is carried over until you close it again.`)) return;
+    btn.disabled = true;
+    try {
+      await saveJSON('/api/advances', 'POST', { kind: 'reopen', month });
+      loadAdvances(month);
+    } catch (err) { btn.disabled = false; $('payStatus').textContent = `Not opened: ${err.message}`; }
+  }
+});
 
 // ================= daily statement =================
 // Opening balance, each shop's drawer cash and bank, sales, every expense and pay-out, and

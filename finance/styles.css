@@ -367,6 +367,9 @@ button, input, select, textarea { font-family: inherit; }
 .pay-row .sub.pay-flag, .pay-flag { color: var(--ink); font-weight: 600; }
 .pay-amt { flex: none; text-align: right; font-size: 17px; font-weight: 700; font-variant-numeric: tabular-nums; }
 .pay-took-row { border-top: none; padding-top: 0; }
+.pay-close { margin-top: 12px; }
+.pay-close .ghost-btn { width: 100%; }
+.pay-close p { margin: 0 0 8px; }
 .adv-form { margin-top: 10px; }
 .adv-missing { margin: 8px 0 0; }
 .adv-owner { display: block; margin-top: 6px; height: 36px; border: 1px solid var(--line); border-radius: var(--r-ctl); background: #fff; padding: 0 8px; font-size: 14px; max-width: 100%; }

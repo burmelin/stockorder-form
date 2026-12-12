@@ -256,3 +256,30 @@ test('delete order: a waiting order can go; a sent one or one being added to Loy
   assert.equal(ctx.deleteOrder('ORD-1', 'pal-pass').success, true);
   assert.match(ctx.deleteOrder('ORD-1', 'wrong').error, /Wrong password/);
 });
+
+test('Done refuses the whole order when a size would go below 0 (audit problem 9); nothing changes', () => {
+  const w = world([orderRow('ORD-4', 'Pending', 'Burmelin', [
+    item('B152', '30', '58', 2),     // enough (10)
+    item('B152', '30', '60', 4),
+    item('B152', '30', '60', 3),     // same size twice: 7 asked, only 5 there
+  ])]);
+  const ctx = load(w);
+  const r = ctx.markDone('ORD-4', 'pal-pass');
+  assert.equal(r.success, false);
+  assert.equal(r.short.length, 1);
+  assert.match(r.error, /Not sent/);
+  assert.match(r.error, /order has 7, Palladium has 5/);
+  assert.equal(w['Palladium Stock'].grid[1][5], 10, 'the size with enough stock is not touched either');
+  assert.equal(w['Palladium Stock'].grid[2][5], 5);
+  assert.equal(w.Orders.grid[1][8], 'Pending', 'the order stays Pending');
+  assert.equal(w.Orders.grid[1][13] || '', '', 'nothing is sent to Loyverse');
+});
+
+test('Done with exactly the stock there goes to 0 and is allowed', () => {
+  const w = world([orderRow('ORD-5', 'Pending', 'Burmelin', [item('B152', '30', '60', 5)])]);
+  const ctx = load(w);
+  const r = ctx.markDone('ORD-5', 'pal-pass');
+  assert.equal(r.success, true);
+  assert.equal(w['Palladium Stock'].grid[2][5], 0);
+  assert.deepEqual([...r.warnings], []);
+});

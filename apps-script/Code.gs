@@ -660,7 +660,14 @@ function markDone(orderId, password) {
     // nothing is written to the old shop tabs: a Burmelin or Nana delivery is added to that store in
     // Loyverse by the app right after this (see loyverseClaim).
     var changes = [];
-    var warnings = deductItemsFromWholesale(ss, order.items, lines, changes);
+    var deducted = deductItemsFromWholesale(ss, order.items, lines, changes);
+    if (deducted.short.length) {
+      // Nothing was changed: the order stays Pending until it is fixed (Edit) or the stock recounted
+      return { success: false, short: deducted.short,
+        error: 'Not sent — Palladium does not have enough of: ' + deducted.short.join('; ') +
+               '. Nothing was changed. Fix the order (Edit) or recount the stock, then try again.' };
+    }
+    var warnings = deducted.warnings;
     var dest = order.orderType === 'store' && order.shopName ? order.shopName : (order.customerName || 'customer');
     changes.forEach(function(c) { c.action = 'Sent to ' + dest; });
     logHistory(ss, changes, '', orderId, 'Palladium');
@@ -1076,7 +1083,10 @@ function sheetDataStart(data) {
   return 1;
 }
 
-// Deduct an order from Palladium's stock tab in one pass (changes recorded as in addItemsToStore)
+// Deduct an order from Palladium's stock tab in one pass (changes recorded as in addItemsToStore).
+// All or nothing: if any size would go below 0 (the order, added up, asks for more pieces than
+// the sheet shows), nothing is written and { short: [...] } lists those sizes (audit problem 9,
+// 12 Dec 2026; before, the count was silently set to 0). Sizes not in the sheet are only warned.
 function deductItemsFromWholesale(ss, items, lines, changes) {
   var warnings = [];
   var sheet = getPalladiumSheet(ss);
@@ -1086,22 +1096,35 @@ function deductItemsFromWholesale(ss, items, lines, changes) {
     var k = String(data[r][1]).trim() + '|' + String(data[r][3]).trim() + '|' + String(data[r][4]).trim();
     if (rowOf[k] === undefined) rowOf[k] = r;
   }
-  var changed = {};
+  // First check: the same size may be on the order more than once, so add it up
+  var need = {}, order = [];
   lines.forEach(function(l) {
     var k = l.pid + '|' + l.col + '|' + l.sz;
-    if (rowOf[k] !== undefined) {
-      var row = rowOf[k];
-      var have = parseInt(data[row][5]) || 0;
-      if (have < l.qty) warnings.push(l.label + ': Palladium had only ' + have + ' — set to 0');
-      data[row][5] = Math.max(0, have - l.qty);
-      changed[row] = true;
-      if (changes) changes.push({ store: 'Palladium', pid: l.pid, col: l.col, sz: l.sz, before: have, after: data[row][5] });
-    } else {
+    if (rowOf[k] === undefined) {
       warnings.push(l.label + ': not found in ' + INVENTORY_SHEET_NAME + ' — Palladium stock not changed');
+      return;
     }
+    if (!need[k]) { need[k] = { label: l.label, qty: 0 }; order.push(k); }
+    need[k].qty += l.qty;
+  });
+  var short = [];
+  order.forEach(function(k) {
+    var have = parseInt(data[rowOf[k]][5]) || 0;
+    if (need[k].qty > have) short.push(need[k].label + ': order has ' + need[k].qty + ', Palladium has ' + have);
+  });
+  if (short.length) return { short: short, warnings: [] };
+
+  var changed = {};
+  lines.forEach(function(l) {
+    var row = rowOf[l.pid + '|' + l.col + '|' + l.sz];
+    if (row === undefined) return;
+    var have = parseInt(data[row][5]) || 0;
+    data[row][5] = have - l.qty;
+    changed[row] = true;
+    if (changes) changes.push({ store: 'Palladium', pid: l.pid, col: l.col, sz: l.sz, before: have, after: data[row][5] });
   });
   Object.keys(changed).forEach(function(row) { sheet.getRange(Number(row) + 1, 6).setValue(data[row][5]); });
-  return warnings;
+  return { short: [], warnings: warnings };
 }
 
 // ─── INTERNAL: NOTIFY OWNER OF NEW ORDER ──────────────────────

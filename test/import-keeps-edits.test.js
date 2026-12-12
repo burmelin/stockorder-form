@@ -98,3 +98,42 @@ test('an edited Loyverse row still counts as imported (not as typed by hand)', (
   const acts = planMovements(shifts([out(200, 'Water', AT2)]), STORES, DATES, {}, new Map(), [edited]).actions;
   assert.equal(acts[0].action, 'add');
 });
+
+// Audit problem 5: a Loyverse row written before the mark existed, edited in Finance before an
+// import had marked it. The edit now writes a mark (markForEdit) so the import still finds it.
+const { markForEdit, legacyKeyOf } = require('../api/_loyverse');
+
+test('markForEdit: unmarked Loyverse rows get a mark; marked or hand-typed rows get none', () => {
+  assert.equal(markForEdit(row({ category: 'Retail Sale' })), 'S|2026-12-10|Bicasso 1');
+  assert.equal(markForEdit(row({ category: 'Card Fee' })), 'F|2026-12-10|Bicasso 1');
+  assert.equal(markForEdit(row({ notes: 'Water · 12:00' })), 'L|2026-12-10|Bicasso 1|Water · 12:00');
+  assert.equal(markForEdit(row({ lvId: 'M|x' })), null);
+  assert.equal(markForEdit(row({ enteredBy: 'App' })), null);
+});
+
+test('an old unmarked pay-out edited in Finance is kept, not added again', () => {
+  const moves = shifts([out(14000, 'Sandeep')]);
+  const [first] = planMovements(moves, STORES, DATES, {}, new Map(), []).actions;
+  const old = asRow(first, 0, { lvId: '' });                    // written before the mark existed
+  const mark = markForEdit(old);
+  assert.equal(mark, legacyKeyOf(old));
+  // the edit: new note, new amount, Entered By "App", column O = the old key
+  const edited = { ...old, enteredBy: 'App', notes: 'Sandeep Salary Nov', cashOut: 13000, lvId: mark };
+  const [again] = planMovements(moves, STORES, DATES, {}, new Map(), [edited]).actions;
+  assert.equal(again.action, 'skip');
+  assert.equal(again.kept, true);
+  assert.equal(again.row, 200);
+  // without the mark (the old behaviour) it would have been added a second time
+  const [before] = planMovements(moves, STORES, DATES, {}, new Map(), [{ ...edited, lvId: '' }]).actions;
+  assert.notEqual(before.action, 'unchanged');
+});
+
+test('an old unmarked cash count edited in Finance is kept', () => {
+  const sh = [{ id: 'X', store_id: 's1', pos_device_id: 'D', opened_at: AT, closed_at: AT2, starting_cash: 0, expected_cash: 1000, actual_cash: 990 }];
+  const [c] = planCounts(sh, (s) => STORES.get(s.store_id), DATES, [], 'Asia/Bangkok', DAY);
+  const old = asRow(c, 0, { lvId: '' });
+  const edited = { ...old, enteredBy: 'App', notes: 'short, staff paid it back', lvId: markForEdit(old) };
+  const [p] = planCounts(sh, (s) => STORES.get(s.store_id), DATES, [edited], 'Asia/Bangkok', DAY);
+  assert.equal(p.kept, true);
+  assert.equal(p.row, 200);
+});

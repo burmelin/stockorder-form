@@ -1,7 +1,7 @@
 // POST /api/transaction — appends one row to the Master Entry tab.
 // Writes columns A-D and F-L only; E (Type), M and N are formulas that stay untouched.
 const { SHEET_ID, MOCK, getSheetsClient, checkPin, num, readMasterEntry, sheetFullError, creditShopError, rowMismatch, verifyWritten, appendMasterRows, masterSheetId, serialToDate } = require('./_google');
-const { loyverseClash, payoutClash, deletedEntry, DELETED_TAB } = require('./_loyverse');
+const { loyverseClash, payoutClash, deletedEntry, markForEdit, ID_COL, DELETED_TAB } = require('./_loyverse');
 const { dateLockError } = require('./_datelock');
 
 // Which money fields each category may use, and which need a customer: one list for the
@@ -154,11 +154,14 @@ async function handleUpdate(req, res) {
       amounts.creditAmount || '', 'App', notes,
     ]];
 
-    await sheets.spreadsheets.values.update({
+    // A Loyverse row with no mark yet gets one in column O, in the same write, so the import
+    // still knows it after the edit and does not add the money again (audit problem 5).
+    const mark = markForEdit(await readRow(sheets, row));
+    const data = [{ range: `'Master Entry'!A${row}:L${row}`, values: rowValues }];
+    if (mark) data.push({ range: `'Master Entry'!${ID_COL}${row}`, values: [[mark]] });
+    await sheets.spreadsheets.values.batchUpdate({
       spreadsheetId: SHEET_ID,
-      range: `'Master Entry'!A${row}:L${row}`,
-      valueInputOption: 'USER_ENTERED',
-      requestBody: { values: rowValues },
+      requestBody: { valueInputOption: 'USER_ENTERED', data },
     });
 
     res.json({ ok: true, row });
