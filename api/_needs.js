@@ -59,4 +59,40 @@ function needsList(script, rows, now = Date.now()) {
   return out;
 }
 
-module.exports = { needsList, SALE_GRACE_MS };
+// The Finance sheet itself (audit #15, #16, #17, 12 Dec 2026). props = the sheet's settings
+// ({ locale, timeZone }), master = readMasterEntry's answer. Returns lines in the same shape.
+//  - Region (locale) must stay United States: the app writes dates as month/day, so another
+//    region would read 3/12 as 3 December and every new row would land on a wrong date.
+//  - Time zone should be Bangkok, so the sheet's own "today" (Credit Aging) is Thai time.
+//  - Master Entry has formulas down to a fixed row; warn about 4 weeks before it runs out.
+const SHEET_LOCALE = 'en_US';
+const SHEET_TZ = 'Asia/Bangkok';
+const WARN_DAYS = 28;
+function sheetHealth(props, master, now = Date.now()) {
+  const out = [];
+  const at = new Date(now).toISOString();
+  if (props && props.locale && props.locale !== SHEET_LOCALE) {
+    out.push({ kind: 'sheet', at, title: 'Finance sheet region was changed',
+      detail: `The sheet's region is now "${props.locale}". The app needs United States, or dates swap day and month.`,
+      what: 'Open the Finance sheet on a computer: File → Settings → Locale → United States → Save.' });
+  }
+  if (props && props.timeZone && props.timeZone !== SHEET_TZ) {
+    out.push({ kind: 'sheet', at, title: 'Finance sheet time zone is not Bangkok',
+      detail: `The sheet's time zone is "${props.timeZone}", so its own "today" is a day behind in the morning.`,
+      what: 'Open the Finance sheet on a computer: File → Settings → Time zone → (GMT+07:00) Bangkok → Save. Leave Locale as United States.' });
+  }
+  if (master && Number.isFinite(master.lastRow) && master.rows && master.rows.length) {
+    const left = master.lastRow - master.nextRow + 1;
+    const since = new Date(now - WARN_DAYS * 864e5).toISOString().slice(0, 10);
+    const perDay = master.rows.filter((r) => r.date >= since).length / WARN_DAYS;
+    const daysLeft = perDay > 0 ? Math.floor(left / perDay) : Infinity;
+    if (left <= 0 || daysLeft <= WARN_DAYS) {
+      out.push({ kind: 'sheet', at, title: left <= 0 ? 'Master Entry is full' : `Master Entry fills up in about ${daysLeft} days`,
+        detail: `${Math.max(0, left)} empty lines left (the app adds about ${Math.round(perDay)} a day).`,
+        what: 'Ask Claude to add more lines with their formulas to the bottom of Master Entry.' });
+    }
+  }
+  return out;
+}
+
+module.exports = { needsList, sheetHealth, SALE_GRACE_MS };

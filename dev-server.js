@@ -24,7 +24,7 @@ app.all('/api/batch', require('./api/batch'));
 app.all('/api/loyverse-sync', require('./api/loyverse-sync'));
 app.all('/api/commission', require('./api/commission'));
 app.all('/api/advances', require('./api/advances'));
-app.all('/api/card-receipts', require('./api/card-receipts'));
+app.all('/api/card-receipts', (req, res) => { req.query.receipts = '1'; return require('./api/bank-deposits')(req, res); });   // old address, as vercel.json
 app.all('/api/bank-deposits', require('./api/bank-deposits'));
 app.all('/api/timecards', require('./api/timecards'));
 app.all('/api/drawer', require('./api/drawer'));

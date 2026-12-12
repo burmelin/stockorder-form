@@ -47,7 +47,8 @@ This creates a "robot" Google account the app uses to read/write your sheet.
 
    | Name | Value |
    |---|---|
-   | `SHEET_ID` | `1UG4WQG3vOiytArJT1U03CdQPwjPlMb9-3wy1OGzoLmw` |
+   | `SHEET_ID` | the Finance sheet's code: the long part of its web address between `/d/` and `/edit` |
+   | `STOCK_SHEET_ID` | the same code for the Stock sheet ("Burmelin Stock & Orders") |
    | `GOOGLE_SERVICE_ACCOUNT_EMAIL` | the `client_email` from the JSON |
    | `GOOGLE_PRIVATE_KEY` | the `private_key` from the JSON (paste the whole thing, including BEGIN/END lines) |
 
@@ -81,7 +82,8 @@ Open http://localhost:3000. Without credentials it runs in **mock mode** (sample
 saves don't write). To test against the real sheet locally, create a `.env` file here:
 
 ```
-SHEET_ID=1UG4WQG3vOiytArJT1U03CdQPwjPlMb9-3wy1OGzoLmw
+SHEET_ID=<the Finance sheet's code>
+STOCK_SHEET_ID=<the Stock sheet's code>
 GOOGLE_SERVICE_ACCOUNT_EMAIL=sheet-writer@....iam.gserviceaccount.com
 GOOGLE_PRIVATE_KEY="-----BEGIN PRIVATE KEY-----\n...\n-----END PRIVATE KEY-----\n"
 ```

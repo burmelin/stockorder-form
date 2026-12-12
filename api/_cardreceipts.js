@@ -1,4 +1,5 @@
-// GET /api/card-receipts?from=YYYY-MM-DD&to=YYYY-MM-DD — every Bicasso 1 / Bicasso 2 receipt
+// GET /api/bank-deposits?receipts=1&from=YYYY-MM-DD&to=YYYY-MM-DD (bank-deposits.js passes it here; its
+// own file but not its own Vercel function, to keep a server slot free: the Hobby plan allows 12) — every Bicasso 1 / Bicasso 2 receipt
 // (and Nana's QR receipts from 13 Nov 2026, which land in the same bank account)
 // paid (partly) by card or QR in those dates, read live from Loyverse. The sheet keeps only
 // one Retail Sale row per shop per day, so the single receipts behind its Bank In come from here.

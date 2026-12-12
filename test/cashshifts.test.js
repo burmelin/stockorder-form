@@ -101,3 +101,18 @@ test('planCounts books closing over/short and starting-cash gaps as Adjustments,
   const again = planCounts(shifts, shopOf, dates, existing, 'Asia/Bangkok', '2026-12-11');
   assert.deepStrictEqual(again.map((p) => [p.action, p.row]), [['unchanged', 900], ['skip', 901]]);
 });
+
+// Audit #21 (12 Dec 2026): Cash check names a store the way the daily import does
+// (LOYVERSE_STORE_MAP first), so the two can't put the same shift under different shops.
+test('cash check follows LOYVERSE_STORE_MAP like the import, before its own name guessing', () => {
+  const before = process.env.LOYVERSE_STORE_MAP;
+  process.env.LOYVERSE_STORE_MAP = JSON.stringify({ 'BICASSO 3 Nana': 'Nana', 'Nana Square Shop': 'Nana' });
+  try {
+    const st = [{ id: 'S9', name: 'Nana Square Shop' }];   // a renamed store the guessing would miss
+    const sh = [shift({ store_id: 'S9', pos_device_id: 'D9', opened_at: th('2026-12-05', '13:00'), closed_at: th('2026-12-05', '23:50'), expected_cash: 100, actual_cash: 100 })];
+    const r = buildCash({ stores: st, devices: [], employees, shifts: sh, from: '2026-12-05', to: '2026-12-05', storeShop: shopFor });
+    assert.strictEqual(r.shifts[0].shop, 'Nana');
+  } finally {
+    if (before === undefined) delete process.env.LOYVERSE_STORE_MAP; else process.env.LOYVERSE_STORE_MAP = before;
+  }
+});

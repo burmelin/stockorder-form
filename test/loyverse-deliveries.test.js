@@ -218,6 +218,45 @@ test('api/ has at most 12 Vercel functions', () => {
   assert.ok(fns.length <= 12, `${fns.length} functions: ${fns.join(', ')}`);
 });
 
+// Audit #14 (12 Dec 2026): FD9039 is the old number of T9039. Nana still sells its FD9039 stock, so
+// new pieces from Palladium must go on the T9039 item, while a shop sending FD9039 pieces sends those.
+test('old item codes: a delivery goes on the item with the new number, a transfer takes the pieces the shop has', () => {
+  const { planTransfer } = require('../api/_shopstock');
+  const items = [
+    { item_name: 'FD9039 Shirt', option1_name: 'Colour', option2_name: 'Size', variants: [{ variant_id: 'old', option1_value: '4', option2_value: 'L' }] },
+    { item_name: 'T9039 Shirt', option1_name: 'Colour', option2_name: 'Size', variants: [{ variant_id: 'new', option1_value: '4', option2_value: 'L' }] },
+  ];
+  const idx = variantIndex(items);
+  const levels = [{ variant_id: 'old', store_id: 'nana', in_stock: 3 }, { variant_id: 'new', store_id: 'nana', in_stock: 0 }];
+  const plan = planReceive(idx, levels, [{ pid: 'T9039', col: '4', sz: 'L', qty: 2 }], 'nana');
+  assert.deepEqual(plan.updates, [{ variant_id: 'new', store_id: 'nana', stock_after: 2 }]);
+  // the same when the old item is listed second
+  const plan2 = planReceive(variantIndex(items.slice().reverse()), levels, [{ pid: 'T9039', col: '4', sz: 'L', qty: 1 }], 'nana');
+  assert.deepEqual(plan2.updates, [{ variant_id: 'new', store_id: 'nana', stock_after: 1 }]);
+  // Nana sends 2 of its FD9039 pieces to Burmelin: they come off the item that has them
+  const move = planTransfer(idx, levels, [], [{ pid: 'T9039', col: '4', sz: 'L', qty: 2 }], 'nana', 'burm');
+  assert.deepEqual(move.problems, []);
+  assert.deepEqual(move.updates, [
+    { variant_id: 'old', store_id: 'nana', stock_after: 1 },
+    { variant_id: 'old', store_id: 'burm', stock_after: 2 },
+  ]);
+});
+
+// Audit #26 (12 Dec 2026): deleting an order had no guard. A sent order already took the pieces
+// off Palladium, so its row is the only record of where they went.
+test('delete order: a waiting order can go; a sent one or one being added to Loyverse cannot', () => {
+  const w = world([
+    orderRow('ORD-1', 'Pending', 'Burmelin', [item('B152', '30', '58', 1)]),
+    orderRow('ORD-2', 'Completed', 'Burmelin', [item('B152', '30', '58', 1)], 'Added 19/11 16:00 · 1 pcs'),
+    orderRow('ORD-3', 'Pending', 'Burmelin', [item('B152', '30', '58', 1)], 'Adding 19/11 16:00'),
+  ]);
+  const ctx = load(w);
+  assert.match(ctx.deleteOrder('ORD-2', 'pal-pass').error, /already sent/);
+  assert.match(ctx.deleteOrder('ORD-3', 'pal-pass').error, /being added/);
+  assert.equal(ctx.deleteOrder('ORD-1', 'pal-pass').success, true);
+  assert.match(ctx.deleteOrder('ORD-1', 'wrong').error, /Wrong password/);
+});
+
 test('Done refuses the whole order when a size would go below 0 (audit problem 9); nothing changes', () => {
   const w = world([orderRow('ORD-4', 'Pending', 'Burmelin', [
     item('B152', '30', '58', 2),     // enough (10)

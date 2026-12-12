@@ -248,3 +248,21 @@ test('owner change and remove: refused without the owner login', () => {
   assert.equal(ctx.ownerEditLeave({ auth: 'x' }, 'L1', 'E1', 'dayoff', ['2026-11-20'], '', '').success, false);
   assert.equal(ctx.ownerRemoveLeave({ auth: 'x' }, 'L1').success, false);
 });
+
+// Audit #23 (12 Dec 2026): a half day off took the person away for the whole day in the
+// "enough staff" check. Burmelin needs 2 of its 3 staff on each half of the day.
+test('staff check: two people off in different halves still leave the shop covered; the same half does not', () => {
+  const HEAD = HEAD10.concat(['Half day']);
+  const kumarMorning = ['L1', '', 'E2', 'Kumar', 'Day off', '2026-11-20', '', 'Approved', '', '', 'First half'];
+  const { ctx } = load([HEAD, kumarMorning]);
+  const ok = ctx.leaveRequest({}, 'dayoff', ['2026-11-20'], '', 'afternoon');
+  assert.equal(ok.success, true, ok.error);
+  const { ctx: ctx2 } = load([HEAD, kumarMorning]);
+  const same = ctx2.leaveRequest({}, 'dayoff', ['2026-11-20'], '', 'morning');
+  assert.equal(same.success, false);
+  assert.match(same.error, /only 1 Bicasso staff.*\(first half of the day\)/);
+  const { ctx: ctx3 } = load([HEAD, kumarMorning]);
+  const full = ctx3.leaveRequest({}, 'dayoff', ['2026-11-20'], '', '');
+  assert.equal(full.success, false);                       // a full day overlaps Kumar's first half
+  assert.match(full.error, /first half of the day/);
+});

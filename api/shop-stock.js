@@ -1,7 +1,10 @@
 // /api/shop-stock?store=burmelin|nana[&fresh=1] — a shop's stock and last 7 days' sales, read from
 // Loyverse for the staff app (see _shopstock.js for how items become product / colour / size).
-// Open to every staff-app login (x-staff-token) and the owner. Answers are kept for 10 minutes;
-// fresh=1 (the Refresh button) reads Loyverse again if the kept copy is over a minute old.
+// Open to every staff-app login (x-staff-token) and the owner. Stock and sales are kept for 2 minutes
+// (they were kept 10 until 12 Dec 2026, so another phone could show a number 10 minutes old, audit
+// #22); the item list, stores and tills change rarely and are kept for 10. fresh=1 (the Refresh
+// button) reads Loyverse again if the kept copy is over a minute old. A delivery or transfer made
+// through this server clears the copy at once.
 // POST { orderId } (Palladium only) adds a Burmelin or Nana delivery to Loyverse: see _receive.js.
 // POST { transfer } (shop logins) moves pieces between Burmelin and Nana: see _transfer.js.
 // Token: LOYVERSE_STAFF_TOKEN (its own token, so it can be switched off alone), else LOYVERSE_TOKEN.
@@ -9,7 +12,8 @@ const { lvGetAll, localDate, addDays, TIMEZONE } = require('./_loyverse');
 const { loginOfToken, isOwnerRequest } = require('./_google');
 const { variantIndex, buildStock, salesLines, salesMoney, storeIds, tillShops, STORE_SHOP } = require('./_shopstock');
 
-const KEEP_MS = 10 * 60 * 1000;
+const KEEP_MS = 2 * 60 * 1000;          // stock levels and sales
+const CATALOG_MS = 10 * 60 * 1000;      // items, stores, tills
 const FRESH_MIN_MS = 60 * 1000;
 const DAYS = 7;
 const SALES_FROM = process.env.SHOP_SALES_FROM || '2026-11-18';
@@ -19,13 +23,22 @@ const kept = new Map();   // store key -> { at, data }
 
 const token = () => process.env.LOYVERSE_STAFF_TOKEN || process.env.LOYVERSE_TOKEN || '';
 
-async function readStore(key) {
-  const t = token();
+let catalog = null;   // { at, stores, devices, items }
+async function readCatalog(t) {
+  if (catalog && Date.now() - catalog.at < CATALOG_MS) return catalog;
   const [stores, devices, items] = await Promise.all([
     lvGetAll('/stores', 'stores', {}, t),
     lvGetAll('/pos_devices', 'pos_devices', {}, t),
     lvGetAll('/items', 'items', {}, t),
   ]);
+  catalog = { at: Date.now(), stores, devices, items };
+  return catalog;
+}
+
+async function readStore(key, fresh) {
+  const t = token();
+  if (fresh) catalog = null;   // Refresh also picks up a new item made in Loyverse
+  const { stores, devices, items } = await readCatalog(t);
   const id = storeIds(stores)[key];
   if (!id) throw new Error(`Loyverse has no store for "${key}"`);
   // Last 7 days, but never before the switch to Loyverse stock (18 Nov 2026): older receipts are for
@@ -72,7 +85,7 @@ module.exports = async function handler(req, res) {
   const fresh = req.query && req.query.fresh === '1';
   if (hit && (age < (fresh ? FRESH_MIN_MS : KEEP_MS))) return res.json(hit.data);
   try {
-    const data = await readStore(key);
+    const data = await readStore(key, fresh);
     kept.set(key, { at: Date.now(), data });
     return res.json(data);
   } catch (err) {

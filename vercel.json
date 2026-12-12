@@ -41,5 +41,11 @@
     "api/shop-stock.js": {
       "maxDuration": 60
     }
-  }
+  },
+  "rewrites": [
+    {
+      "source": "/api/card-receipts",
+      "destination": "/api/bank-deposits?receipts=1"
+    }
+  ]
 }

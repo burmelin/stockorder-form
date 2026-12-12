@@ -3,6 +3,9 @@
 //      rate, rateDays } — rate is the fee % learned from every checked day (not just these dates)
 // POST /api/bank-deposits { date, amount, cardSales, note } — set a day's deposit (amount 0 removes it)
 // Kept in the finance sheet's "Bank Deposits" tab. Owner login only. See api/_cardfees.js.
+// GET /api/bank-deposits?receipts=1&from&to — the card / QR receipts behind the bank money, see
+// _cardreceipts.js (was /api/card-receipts until 12 Dec 2026, audit #25; vercel.json still sends
+// that old address here).
 const { SHEET_ID, MOCK, getSheetsClient, checkPin } = require('./_google');
 const { DEPOSITS_TAB, DEPOSIT_HEADERS, money, depositsFromRows, upsertDeposit, learnedRate } = require('./_cardfees');
 
@@ -47,7 +50,10 @@ async function save(req, res) {
   }
 }
 
+const cardReceipts = require('./_cardreceipts');
+
 module.exports = async function handler(req, res) {
+  if (req.query && req.query.receipts) return cardReceipts(req, res);   // checks the login itself
   if (!(await checkPin(req, res))) return;
   if (req.method === 'POST') return save(req, res);
   if (req.method !== 'GET') return res.status(405).json({ error: 'GET or POST only' });

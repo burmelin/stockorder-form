@@ -41,9 +41,11 @@ function parseVariant(item, variant, map = codeMap()) {
 
   if (/\(nana old stock\)/i.test(name)) return { kind: 'old', pid: hasCode ? mapped(first) : name, name };
   if (!hasCode) return { kind: 'other', pid: name, name };
-  if (colour && size) return { kind: 'sized', pid: mapped(first), col: colour.value, sz: size.value, name };
+  // oldCode: the item is still named with an old product number (FD9039 for T9039), so a
+  // delivery should go to the item with the new number when there is one (audit #14)
+  if (colour && size) return { kind: 'sized', pid: mapped(first), col: colour.value, sz: size.value, name, ...(map[first] ? { oldCode: true } : {}) };
   const split = /^(.*\d.*?)-(\d+#?)$/.exec(first);   // T9027-43, B01-2, F1165-3#
-  if (split && size && !colour) return { kind: 'sized', pid: mapped(split[1]), col: split[2], sz: size.value, name };
+  if (split && size && !colour) return { kind: 'sized', pid: mapped(split[1]), col: split[2], sz: size.value, name, ...(map[split[1]] ? { oldCode: true } : {}) };
   return { kind: 'total', pid: mapped(split ? split[1] : first), name };
 }
 
@@ -164,7 +166,7 @@ function planReceive(idx, levels, lines, storeId) {
   for (const l of lines || []) {
     const qty = parseInt(l.qty, 10) || 0;
     if (qty <= 0) continue;
-    const vid = find(l, have);
+    const vid = find(l, have, 'new');   // new pieces go on the item with the current number
     if (!vid) { missing.push(`${l.label || `${l.pid} · Colour ${l.col} · Size ${l.sz}`} ×${qty}`); continue; }
     add.set(vid, (add.get(vid) || 0) + qty);
     pcs += qty;
@@ -174,8 +176,12 @@ function planReceive(idx, levels, lines, storeId) {
 }
 
 // Product / colour / size -> the Loyverse variant, read the same way as the stock screens.
-// Returns find(line, have): have = Map of variant_id -> stock in the store (a variant the store
-// already holds is picked first when two items read the same).
+// Returns find(line, have, prefer): have = Map of variant_id -> stock in the store. When two items
+// read the same (an old code like FD9039 and its new code T9039):
+//   prefer 'new'   (a delivery from Palladium): the item with the current number, so new stock never
+//                   lands on the old-code item that is being sold out
+//   prefer 'stock' (default, the sending shop of a transfer): the item that has pieces in the shop,
+//                   then the current number
 function variantFinder(idx) {
   const norm = (v) => String(v == null ? '' : v).trim().toUpperCase();
   const loose = (v) => norm(v).replace(/#$/, '');
@@ -187,8 +193,16 @@ function variantFinder(idx) {
       m.get(key).push(vid);
     }
   }
-  return function find(l, have) {
-    const pick = (list) => (list || []).find((v) => have && have.has(v)) || (list || [])[0];
+  const isOld = (v) => !!(idx.get(v) || {}).oldCode;
+  return function find(l, have, prefer = 'stock') {
+    const pick = (list) => {
+      if (!list || !list.length) return undefined;
+      const holds = (v) => !!have && (have.get(v) || 0) > 0;
+      const order = list.slice().sort((a, b) => prefer === 'new'
+        ? (isOld(a) - isOld(b)) || (holds(b) - holds(a))
+        : (holds(b) - holds(a)) || (isOld(a) - isOld(b)));
+      return order[0];
+    };
     return pick(exact.get(`${norm(l.pid)}|${norm(l.col)}|${norm(l.sz)}`)) || pick(rough.get(`${norm(l.pid)}|${loose(l.col)}|${norm(l.sz)}`));
   };
 }

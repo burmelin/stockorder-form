@@ -9,7 +9,17 @@ const { google } = require('googleapis');
 const OFFICE = 'Palladium';
 const DRAWER = 'Warehouse';
 
-const SHEET_ID = process.env.SHEET_ID || '1UG4WQG3vOiytArJT1U03CdQPwjPlMb9-3wy1OGzoLmw';
+// The two sheets' addresses live in Vercel settings, not in this public code (audit, 12 Dec 2026):
+// SHEET_ID = the Finance sheet, STOCK_SHEET_ID = the Stock sheet ("Burmelin Stock & Orders").
+// Each is the long code in the sheet's web address, between /d/ and /edit.
+const SHEET_ID = String(process.env.SHEET_ID || '').trim();
+const STOCK_SHEET_ID = String(process.env.STOCK_SHEET_ID || '').trim();
+const missingSetting = (name, what) => new Error(`The Vercel setting ${name} is missing (the ${what}'s address). Add it in Vercel → Settings → Environment Variables, then redeploy.`);
+// Reads a range of the Stock sheet, with a clear message when its address isn't set
+function readStockSheet(sheets, range) {
+  if (!STOCK_SHEET_ID) return Promise.reject(missingSetting('STOCK_SHEET_ID', 'Stock sheet'));
+  return sheets.spreadsheets.values.get({ spreadsheetId: STOCK_SHEET_ID, range });
+}
 const MOCK = !process.env.GOOGLE_PRIVATE_KEY || !(process.env.GOOGLE_SERVICE_ACCOUNT_EMAIL || /client_email/.test(process.env.GOOGLE_PRIVATE_KEY));
 
 // Tolerate the common ways a private key gets mangled when pasted into a host's
@@ -40,6 +50,7 @@ function serviceAccountEmail() {
 }
 
 function getSheetsClient() {
+  if (!SHEET_ID) throw missingSetting('SHEET_ID', 'Finance sheet');
   const key = normalizePrivateKey(process.env.GOOGLE_PRIVATE_KEY);
   if (!key.includes('BEGIN PRIVATE KEY')) {
     throw new Error('GOOGLE_PRIVATE_KEY looks malformed. Easiest fix: open the key .json file, select all (Ctrl+A), copy, and paste the whole file as GOOGLE_PRIVATE_KEY.');
@@ -419,4 +430,4 @@ async function releaseImportLock(sheets, lock) {
 // Shown when a save would go past the bottom of Master Entry.
 const sheetFullError = (lastRow) => `Master Entry is full (row ${lastRow}). Add more rows at the bottom of the sheet, copying the last row's formulas.`;
 
-module.exports = { takeImportLock, releaseImportLock, IMPORT_LOCK_MS, askScript, loginOfToken, isOwnerRequest, OFFICE, DRAWER, checkDrawer, rowMismatch, verifyWritten, appendMasterRows, masterSheetId, logSync, lastSync, SHEET_ID, MOCK, MOCK_CUSTOMER_SHOPS, getSheetsClient, currentPin, checkPin, serialToDate, num, readMasterEntry, sheetFullError, customerShopMap, creditShopError };
+module.exports = { STOCK_SHEET_ID, readStockSheet, takeImportLock, releaseImportLock, IMPORT_LOCK_MS, askScript, loginOfToken, isOwnerRequest, OFFICE, DRAWER, checkDrawer, rowMismatch, verifyWritten, appendMasterRows, masterSheetId, logSync, lastSync, SHEET_ID, MOCK, MOCK_CUSTOMER_SHOPS, getSheetsClient, currentPin, checkPin, serialToDate, num, readMasterEntry, sheetFullError, customerShopMap, creditShopError };

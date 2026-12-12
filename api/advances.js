@@ -7,14 +7,13 @@
 // POST /api/advances { kind: 'reopen', month }               — open the last closed month again
 // See api/_advances.js for how advances are found and counted. Staff come from the Stock
 // sheet's Staff tab: everyone, shops and Palladium.
-const { SHEET_ID, MOCK, getSheetsClient, checkPin, readMasterEntry } = require('./_google');
+const { SHEET_ID, MOCK, getSheetsClient, checkPin, readMasterEntry, readStockSheet } = require('./_google');
 const { localDate } = require('./_loyverse');
 const { CLOSED_TAB, closedFromRows, ADVANCES_FROM, CUTS_FROM, OWNERS_TAB, OPENING_TAB, TAKEN_TAB, takenFromRows, ownersFromRows, openingsFromRows, SALARY_TAB, DEDUCTIONS_TAB, money, staffNamesFromRows, salariesFromRows, deductionsFromRows, advancesFor } = require('./_advances');
 const { commissionByPerson } = require('./_commission');
 const { staffFromStockRows, leaveDaysFromRows, savedDaysFromRows } = require('./commission');
 
 const nextMonth = (m) => { const [y, n] = m.split('-').map(Number); const d = new Date(Date.UTC(y, n, 1)); return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}`; };
-const STOCK_SHEET_ID = process.env.STOCK_SHEET_ID || '1RsicbmRnmQYRZJE37sydQ2sxMxIzQXfk5ke4aB6ATBM';
 const HEADERS = { [SALARY_TAB]: ['Name', 'Monthly salary'], [OWNERS_TAB]: ['Key', 'Name'], [OPENING_TAB]: ['Date', 'Name', 'Amount', 'Note'], [CLOSED_TAB]: ['Month', 'Name', 'Should get', 'Took', 'Closed on'] };
 
 // Reads a whole tab, making it (with its header row) the first time
@@ -156,12 +155,12 @@ module.exports = async function handler(req, res) {
     const soft = (p) => p.then((r) => r, (err) => ({ err }));
     const [master, stock, salaries, deductions, owners, openings, leave, daysOff, taken, closedRows] = await Promise.all([
       readMasterEntry(sheets),
-      soft(sheets.spreadsheets.values.get({ spreadsheetId: STOCK_SHEET_ID, range: "'Staff'!A1:J60" })),
+      soft(readStockSheet(sheets, "'Staff'!A1:J60")),
       soft(sheets.spreadsheets.values.get({ spreadsheetId: SHEET_ID, range: `'${SALARY_TAB}'!A2:B` })),
       soft(sheets.spreadsheets.values.get({ spreadsheetId: SHEET_ID, range: `'${DEDUCTIONS_TAB}'!A2:C` })),
       soft(sheets.spreadsheets.values.get({ spreadsheetId: SHEET_ID, range: `'${OWNERS_TAB}'!A2:B` })),
       soft(sheets.spreadsheets.values.get({ spreadsheetId: SHEET_ID, range: `'${OPENING_TAB}'!A2:D` })),
-      soft(sheets.spreadsheets.values.get({ spreadsheetId: STOCK_SHEET_ID, range: "'Leave'!A1:K" })),
+      soft(readStockSheet(sheets, "'Leave'!A1:K")),
       soft(sheets.spreadsheets.values.get({ spreadsheetId: SHEET_ID, range: "'Commission Days Off'!A2:C" })),
       soft(sheets.spreadsheets.values.get({ spreadsheetId: SHEET_ID, range: `'${TAKEN_TAB}'!A2:D` })),
       soft(sheets.spreadsheets.values.get({ spreadsheetId: SHEET_ID, range: `'${CLOSED_TAB}'!A2:E` })),

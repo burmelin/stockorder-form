@@ -216,3 +216,15 @@ test('Apps Script ownerNeedsYou: owner only; lists stuck/failed deliveries and m
   assert.equal(r.sales[0].pcs, 3);
   assert.deepEqual(r.sales[0].items, ['B152 30/58 ×2', 'B152 30/60 ×1']);
 });
+
+// Audit #15, #16, #17 (12 Dec 2026): the Finance sheet's region, time zone and room left
+test('sheet health: warns on a changed region, a non-Bangkok time zone and Master Entry running out', () => {
+  const { sheetHealth } = require('../api/_needs');
+  const now = Date.parse('2026-12-12T05:00:00Z');
+  const rows = (n) => Array.from({ length: n }, (_, i) => ({ row: i + 2, date: '2026-12-01' }));
+  assert.deepEqual(sheetHealth({ locale: 'en_US', timeZone: 'Asia/Bangkok' }, { rows: rows(280), nextRow: 950, lastRow: 5010 }, now), []);
+  const all = sheetHealth({ locale: 'en_GB', timeZone: 'America/Los_Angeles' }, { rows: rows(280), nextRow: 4900, lastRow: 5010 }, now);
+  assert.deepEqual(all.map((x) => x.title), ['Finance sheet region was changed', 'Finance sheet time zone is not Bangkok', 'Master Entry fills up in about 11 days']);
+  assert.match(all[0].what, /United States/);
+  assert.equal(sheetHealth(null, { rows: rows(10), nextRow: 5011, lastRow: 5010 }, now)[0].title, 'Master Entry is full');
+});

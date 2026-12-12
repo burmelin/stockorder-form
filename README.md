@@ -145,7 +145,8 @@ in this project too, moved from `burmelinco-hash/burmelinfinance-`:
 - Setup, PIN and Loyverse details: [finance/README.md](finance/README.md).
 - Its settings live in this Vercel project's **Environment Variables**: `SHEET_ID`,
   `GOOGLE_SERVICE_ACCOUNT_EMAIL`, `GOOGLE_PRIVATE_KEY`, `LOYVERSE_TOKEN`, `CRON_SECRET`,
-  `LOYVERSE_STORE_MAP` (and optionally `LOYVERSE_TIMEZONE`, `LOYVERSE_PAYMENT_MAP`, `STOCK_SHEET_ID`).
+  `LOYVERSE_STORE_MAP`, `STOCK_SHEET_ID` (and optionally `LOYVERSE_TIMEZONE`, `LOYVERSE_PAYMENT_MAP`).
+  The two sheet addresses (`SHEET_ID`, `STOCK_SHEET_ID`) are only kept there, not in the code.
   Without them the finance page runs on sample data and saves nothing.
 - Commission staff come from the Stock sheet's **Staff** tab; the finance robot account has Viewer
   access to that sheet.

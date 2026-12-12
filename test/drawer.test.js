@@ -144,3 +144,25 @@ test('given to office: drawer goes down, Office Cash goes up, company cash uncha
   assert.strictEqual(s.close.cash, s.open.cash);
   assert.strictEqual(s.expenses.length, 0);
 });
+
+// Audit #19 (12 Dec 2026): cash count gaps are real money lost or found, so profit counts them
+test('statement: cash count short / over from the import comes off profit; other adjustments do not', () => {
+  const t = (o) => ({ row: 1, date: '2026-12-11', customer: '', cashIn: 0, bankIn: 0, cashOut: 0, bankOut: 0, creditAmount: 0, notes: '', ...o });
+  const lists = { shops: ['Bicasso 1', 'Nana', 'Palladium'], customers: [], categories: [] };
+  const s = Statement.build([
+    t({ shop: 'Bicasso 1', category: 'Retail Sale', cashIn: 5000 }),
+    t({ shop: 'Bicasso 1', category: 'Adjustment', cashOut: 120, notes: 'Cash count short ฿120 (counted ฿4,880, expected ฿5,000) · closed 21:35' }),
+    t({ shop: 'Bicasso 1', category: 'Adjustment', cashIn: 20, notes: 'Starting cash ฿2,020 is ฿20 more than the last closing count ฿2,000 · opened 09:58' }),
+    t({ shop: 'Nana', category: 'Retail Sale', cashIn: 1000 }),
+    t({ shop: 'Nana', category: 'Adjustment', cashIn: 50, notes: 'Cash count over ฿50 (counted ฿1,050, expected ฿1,000) · closed 23:59' }),
+    t({ shop: 'Palladium', category: 'Adjustment', bankIn: 9000, notes: 'Bank correction to passbook' }),
+  ], lists, '2026-12-11', '2026-12-11');
+  const b1 = s.profit.shops.find((r) => r.shop === 'Bicasso 1');
+  assert.deepStrictEqual([b1.sales, b1.costs, b1.short, b1.profit], [5000, 100, 100, 4900]);
+  const nana = s.profit.shops.find((r) => r.shop === 'Nana');
+  assert.deepStrictEqual([nana.costs, nana.short, nana.profit], [-50, -50, 1050]);
+  assert.strictEqual(s.profit.office.profit, 0);           // a bank correction is not profit
+  assert.strictEqual(s.profit.short, 50);
+  assert.strictEqual(s.profit.company, 4900 + 1050);
+  assert.strictEqual(s.per['Bicasso 1'].cash, 5000 - 120 + 20); // drawers unchanged by this
+});
