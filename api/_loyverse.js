@@ -266,6 +266,64 @@ function cardReceipts(receipts, storeShop, dates, tz = TIMEZONE) {
   return out.map(({ at, ...x }) => x);
 }
 
+// ---- the Loyverse mark (Master Entry column O, "Loyverse ID") ----
+// Every row the import writes gets a mark in column O that says which Loyverse sale, pay-out,
+// count or fee it came from. Finance edits write only columns A-L, so the mark survives an
+// edit (Entered By then says "App"), and the import still knows the row is its own: it keeps
+// the edited row as it is instead of adding a second copy. Rows written before the mark
+// existed are recognised the old way, and get their mark on the next import.
+const ID_COL = 'O';
+const isImported = (r) => r.enteredBy === TAG || !!r.lvId;
+const isEdited = (r) => !!r.lvId && r.enteredBy !== TAG; // a Loyverse row changed in Finance
+const saleId = (date, shop) => `S|${date}|${shop}`;
+const creditId = (date, shop) => `C|${date}|${shop}`;
+const feeId = (date, shop) => `F|${date}|${shop}`;
+// The mark of a sheet row: its column O, or for an older Loyverse sales/fee row (one per
+// shop-day) the mark it would have had.
+function rowIdOf(r) {
+  if (r.lvId) return r.lvId;
+  if (r.enteredBy !== TAG) return '';
+  if (r.category === 'Retail Sale') return saleId(r.date, r.shop);
+  if (r.category === 'Credit Sale') return creditId(r.date, r.shop);
+  if (r.category === 'Card Fee') return feeId(r.date, r.shop);
+  return '';
+}
+// Older pay-out/count rows have no mark yet; they are found by day, shop and note.
+const legacyKeyOf = (x) => `L|${x.date}|${x.shop}|${x.notes ?? x.note}`;
+function idIndex(rows) {
+  const m = new Map();
+  for (const r of rows) {
+    const id = rowIdOf(r);
+    if (!id) continue;
+    if (!m.has(id)) m.set(id, []);
+    m.get(id).push(r);
+  }
+  return m;
+}
+const editedSkip = (p, r, what = 'this entry') => ({ ...p, action: 'skip', row: r.row, kept: true,
+  reason: `row ${r.row} (${what} from Loyverse) was changed in Finance — kept as it is, not added again` });
+
+// Loyverse rows deleted in Finance are listed in the "Loyverse Deleted" tab (their mark, and
+// the day/shop/note key for older rows), so the import does not bring them back.
+const DELETED_TAB = 'Loyverse Deleted';
+function deletedKeys(values) {
+  const set = new Set();
+  for (const r of values || []) for (const k of [r[0], r[1]]) if (k) set.add(String(k));
+  return set;
+}
+// Turns every planned "add" whose mark (or older key) was deleted in Finance into a kept skip.
+function dropDeleted(plan, deleted) {
+  if (!deleted || !deleted.size) return plan;
+  return plan.map((p) => (p.action === 'add' && ((p.lvId && deleted.has(p.lvId)) || (p.legacy && deleted.has(p.legacy)))
+    ? { ...p, action: 'skip', kept: true, reason: 'deleted in Finance — not added again' } : p));
+}
+// What the Deleted tab records for a sheet row being deleted: [mark, older key, what it was].
+function deletedEntry(r) {
+  if (!isImported(r)) return null;
+  const amount = r.cashIn || r.bankIn || r.cashOut || r.bankOut || r.credit || 0;
+  return [rowIdOf(r), legacyKeyOf(r), `${r.date} ${r.shop} ${r.category} ${amount} ${r.notes}`.trim()];
+}
+
 // Every sales row the import writes ends its note with the amounts it wrote, e.g.
 // "Loyverse · 12 receipts [3000|1500|0]" (cash|bank|credit). If the sheet's amounts no
 // longer match that stamp, someone corrected the row by hand, and the import keeps it.
@@ -283,16 +341,19 @@ function readStamp(notes) {
 // overwritten, because the import can't tell whether they were corrected by hand.
 function planSync(totals, existingRows, recentFrom = '') {
   const actions = [];
+  const byId = idIndex(existingRows);
   for (const t of totals) {
     const base = { date: t.date, shop: t.shop, receipts: t.receipts, refunds: t.refunds };
     const day = existingRows.filter((r) => r.date === t.date && r.shop === t.shop
       && (r.category === 'Retail Sale' || (t.account && r.category === 'Credit Sale' && r.customer === t.account)));
-    const manual = day.find((r) => r.enteredBy !== TAG);
-    const auto = (category) => day.filter((r) => r.enteredBy === TAG && r.category === category);
+    const manual = day.find((r) => !isImported(r));
+    // found by its mark, even if its date, shop or category was changed in Finance
+    const auto = (id) => byId.get(id) || [];
     const recent = t.date >= recentFrom;
-    actions.push(planRow({ ...base, kind: 'sale', cash: t.cash, bank: t.bank, credit: 0 }, auto('Retail Sale'), manual, 'sales', recent));
+    const sid = saleId(t.date, t.shop), cid = creditId(t.date, t.shop);
+    actions.push(planRow({ ...base, kind: 'sale', lvId: sid, cash: t.cash, bank: t.bank, credit: 0 }, auto(sid), manual, 'sales', recent));
     if (t.account) {
-      actions.push(planRow({ ...base, kind: 'credit', account: t.account, cash: 0, bank: 0, credit: t.credit }, auto('Credit Sale'), manual, 'neighbour card sales', recent));
+      actions.push(planRow({ ...base, kind: 'credit', lvId: cid, account: t.account, cash: 0, bank: 0, credit: t.credit }, auto(cid), manual, 'neighbour card sales', recent));
     }
   }
   return actions.filter(Boolean);
@@ -309,6 +370,7 @@ function planRow(p, auto, manual, what, recent = true) {
     if (empty) return null;
     return { ...p, action: 'skip', row: manual.row, reason: `sales already entered by hand (row ${manual.row}) — delete that row to let Loyverse fill this day` };
   }
+  if (auto.length && isEdited(auto[0])) return editedSkip(p, auto[0], what);
   if (p.cash < 0 || p.bank < 0 || p.credit < 0) {
     return { ...p, action: 'skip', reason: `refunds are larger than ${what} — enter this day by hand` };
   }
@@ -385,6 +447,7 @@ function planMovements(shifts, storeShop, dates, accounts, cardRefunds, existing
   const warnings = [];
   const refundsLeft = new Map([...cardRefunds].map(([k, v]) => [k, [...v]]));
   const shopOf = resolverOf(storeShop);
+  const seen = new Map(); // two movements with the same time, type and amount get #2, #3...
   for (const s of shifts) {
     const shop = shopOf(s);
     if (!shop) continue;
@@ -396,7 +459,11 @@ function planMovements(shifts, storeShop, dates, accounts, cardRefunds, existing
       const account = accounts[shop] || null;
       const cls = classifyMovement(m, account);
       if (!cls) { warnings.push(`${shop} ${date} ${time}: unknown cash movement "${m.type}" ฿${num(m.money_amount)} — not imported`); continue; }
-      const base = { kind: 'movement', date, shop, time };
+      let lvId = `M|${at}|${String(m.type || '').toUpperCase()}|${round2(Math.abs(num(m.money_amount)))}`;
+      const n = (seen.get(lvId) || 0) + 1;
+      seen.set(lvId, n);
+      if (n > 1) lvId += `#${n}`;
+      const base = { kind: 'movement', date, shop, time, lvId };
       if (cls.refund) {
         const key = `${date}|${shop}`;
         const left = refundsLeft.get(key) || [];
@@ -415,30 +482,63 @@ function planMovements(shifts, storeShop, dates, accounts, cardRefunds, existing
     }
   }
 
-  const sameDay = (p) => existingRows.filter((r) => r.date === p.date && r.shop === p.shop);
-  const handPayouts = (p) => sameDay(p).find((r) => r.enteredBy !== TAG && PAYOUT_CATEGORIES.includes(r.category) && r.cashOut > 0);
-  const handPayins = (p) => sameDay(p).find((r) => r.enteredBy !== TAG && r.category === 'Customer Payment' && r.customer === p.customer && r.cashIn > 0);
   const amountsOf = (x) => [round2(x.cashIn || 0), round2(x.bankIn || 0), round2(x.cashOut || 0)].join('/');
-  // A movement is found again by its day, shop and note (the note ends with the time it was
-  // made), not by its amounts — so a row whose amount or category was corrected by hand is
-  // recognised and kept, instead of a second copy being added next to it.
-  const idOf = (x) => [x.date, x.shop, x.notes ?? x.note].join('|');
-  const existingById = new Map();
+  // A movement is found again by its mark (column O). Older rows without a mark are found by
+  // day, shop and note (the note ends with the time it was made), not by amounts — so a row
+  // whose amount or category was corrected by hand is recognised and kept.
+  const byId = idIndex(existingRows);
+  const legacy = new Map();
   for (const r of existingRows) {
-    if (r.enteredBy !== TAG || !PAYOUT_CATEGORIES.concat(['Customer Payment', 'Adjustment']).includes(r.category)) continue;
-    if (!existingById.has(idOf(r))) existingById.set(idOf(r), []);
-    existingById.get(idOf(r)).push(r);
+    if (r.lvId || r.enteredBy !== TAG || !PAYOUT_CATEGORIES.concat(['Customer Payment', 'Adjustment']).includes(r.category)) continue;
+    const k = legacyKeyOf(r);
+    if (!legacy.has(k)) legacy.set(k, []);
+    legacy.get(k).push(r);
+  }
+  for (const p of planned) {
+    p.legacy = legacyKeyOf(p);
+    if (p.action) continue;
+    p.found = (byId.get(p.lvId) || [])[0] || (legacy.get(p.legacy) || []).shift() || null;
   }
 
-  const actions = planned.map((p) => {
+  // Rows typed by hand for the same shop-day are matched one to one by amount: a hand row with
+  // the same amount is the same money, so that pay-out is not added again. The others are
+  // added — unless a hand row of that shop-day is still unmatched (it may hold several
+  // pay-outs together), then they are left for the owner to check.
+  const handPool = new Map(); // date|shop -> unmatched hand rows
+  for (const r of existingRows) {
+    if (isImported(r)) continue;
+    const payout = PAYOUT_CATEGORIES.includes(r.category) && r.cashOut > 0;
+    const payin = r.category === 'Customer Payment' && r.cashIn > 0;
+    if (!payout && !payin) continue;
+    const k = `${r.date}|${r.shop}`;
+    if (!handPool.has(k)) handPool.set(k, []);
+    handPool.get(k).push(r);
+  }
+  const isPayout = (p) => PAYOUT_CATEGORIES.includes(p.category) && p.cashOut > 0;
+  const isPayin = (p) => p.category === 'Customer Payment' && p.cashIn > 0;
+  const sameMoney = (p, r) => (isPayout(p) ? PAYOUT_CATEGORIES.includes(r.category) && round2(r.cashOut) === round2(p.cashOut)
+    : r.category === 'Customer Payment' && r.customer === p.customer && round2(r.cashIn) === round2(p.cashIn));
+  for (const p of planned) {
+    if (p.action || !(isPayout(p) || isPayin(p))) continue;
+    const pool = handPool.get(`${p.date}|${p.shop}`) || [];
+    const i = pool.findIndex((r) => sameMoney(p, r));
+    if (i >= 0) p.hand = pool.splice(i, 1)[0];
+  }
+  const leftover = (p) => (handPool.get(`${p.date}|${p.shop}`) || []).find((r) => (isPayout(p) ? PAYOUT_CATEGORIES.includes(r.category) && r.cashOut > 0
+    : r.category === 'Customer Payment' && r.customer === p.customer));
+
+  const actions = planned.map(({ found, hand, ...p }) => {
     if (p.action) return p;
-    const found = (existingById.get(idOf(p)) || []).shift();
-    const hand = p.category === 'Customer Payment' ? handPayins(p) : handPayouts(p);
+    if (found && isEdited(found)) return editedSkip(p, found, 'a pay-in/pay-out');
     if (hand) {
       if (found) return { ...p, action: 'skip', row: hand.row, reason: `row ${hand.row} (typed by hand) and row ${found.row} (Loyverse) may both record the same money — check for double counting` };
-      return { ...p, action: 'skip', row: hand.row, reason: `already entered by hand (row ${hand.row})` };
+      return { ...p, action: 'skip', row: hand.row, kept: true, reason: `already entered by hand (row ${hand.row}, same amount)` };
     }
-    if (!found) return { ...p, action: 'add' };
+    if (!found) {
+      const left = (isPayout(p) || isPayin(p)) && leftover(p);
+      if (left) return { ...p, action: 'skip', row: left.row, reason: `row ${left.row} was typed by hand for this day with a different amount — check whether it already holds this money, and enter it by hand if not` };
+      return { ...p, action: 'add' };
+    }
     if (found.category === p.category && amountsOf(found) === amountsOf(p)) return { ...p, action: 'unchanged', row: found.row };
     return { ...p, action: 'skip', row: found.row, kept: true, reason: `row ${found.row} was corrected by hand — kept as it is` };
   });
@@ -466,11 +566,12 @@ function planCounts(shifts, storeShop, dates, existingRows, tz = TIMEZONE, from 
     const shop = shopOf(s);
     const date = localDate(s.opened_at, tz);
     if (!shop || !dates.has(date) || date < from) continue;
+    const shiftKey = s.id || `${pos}@${s.opened_at}`;
     const starting = round2(num(s.starting_cash));
     if (before !== null && starting !== before) {
       const gap = round2(starting - before);
       const time = localTime(s.opened_at, tz);
-      planned.push({ kind: 'movement', date, shop, time, category: 'Adjustment',
+      planned.push({ kind: 'movement', date, shop, time, category: 'Adjustment', lvId: `K|${shiftKey}|open`,
         [gap > 0 ? 'cashIn' : 'cashOut']: Math.abs(gap),
         note: `Starting cash ${fmt(starting)} is ${fmt(Math.abs(gap))} ${gap > 0 ? 'more' : 'less'} than the last closing count ${fmt(before)} · opened ${time}` });
     }
@@ -479,20 +580,23 @@ function planCounts(shifts, storeShop, dates, existingRows, tz = TIMEZONE, from 
       const gap = round2(counted - expected);
       if (gap !== 0) {
         const time = localTime(s.closed_at, tz);
-        planned.push({ kind: 'movement', date, shop, time, category: 'Adjustment',
+        planned.push({ kind: 'movement', date, shop, time, category: 'Adjustment', lvId: `K|${shiftKey}|close`,
           [gap > 0 ? 'cashIn' : 'cashOut']: Math.abs(gap),
           note: `Cash count ${gap > 0 ? 'over' : 'short'} ${fmt(Math.abs(gap))} (counted ${fmt(counted)}, expected ${fmt(expected)}) · closed ${time}` });
       }
     }
   }
-  // found again by day, shop and note, like pay-outs: a row corrected by hand is kept
-  const idOf = (x) => [x.date, x.shop, x.notes ?? x.note].join('|');
+  // found again by its mark, or (older rows) by day, shop and note, like pay-outs: a row
+  // corrected by hand is kept
+  const byId = idIndex(existingRows);
   const existing = new Map();
-  for (const r of existingRows) if (r.enteredBy === TAG && r.category === 'Adjustment') existing.set(idOf(r), r);
+  for (const r of existingRows) if (!r.lvId && r.enteredBy === TAG && r.category === 'Adjustment') existing.set(legacyKeyOf(r), r);
   const amountsOf = (x) => [round2(x.cashIn || 0), round2(x.cashOut || 0)].join('/');
   return planned.map((p) => {
-    const found = existing.get(idOf(p));
+    p.legacy = legacyKeyOf(p);
+    const found = (byId.get(p.lvId) || [])[0] || existing.get(p.legacy);
     if (!found) return { ...p, action: 'add' };
+    if (isEdited(found)) return editedSkip(p, found, 'a cash count');
     if (amountsOf(found) === amountsOf(p)) return { ...p, action: 'unchanged', row: found.row };
     return { ...p, action: 'skip', row: found.row, kept: true, reason: `row ${found.row} was corrected by hand — kept as it is` };
   });
@@ -514,18 +618,19 @@ function readFeeStamp(notes) {
 // ({ kind: 'movement', category: 'Card Fee', bankOut, action, ... }) for loyverse-sync.
 function planFees(totals, existingRows, rate, shops = FEE_SHOPS) {
   const pct = round2(rate);
+  const byId = idIndex(existingRows);
   const actions = [];
   for (const t of totals) {
     if (!shops.includes(t.shop) || t.account) continue;
     const card = round2(t.card || 0);
     const fee = round2((card * pct) / 100);
     const p = {
-      kind: 'movement', date: t.date, shop: t.shop, time: '23:59', category: FEE_CATEGORY, bankOut: fee, card, rate: pct,
+      kind: 'movement', date: t.date, shop: t.shop, time: '23:59', category: FEE_CATEGORY, bankOut: fee, card, rate: pct, lvId: feeId(t.date, t.shop),
       note: `Card fee (estimate) ${pct}% of card sales ${fmtBaht(card)} · QR has no fee [fee ${fee}]`,
     };
     const day = existingRows.filter((r) => r.date === t.date && r.shop === t.shop && r.category === FEE_CATEGORY);
-    const hand = day.find((r) => r.enteredBy !== TAG);
-    const auto = day.filter((r) => r.enteredBy === TAG);
+    const hand = day.find((r) => !isImported(r));
+    const auto = byId.get(p.lvId) || [];
     if (hand) {
       if (auto.length) actions.push({ ...p, action: 'skip', row: hand.row, reason: `card fee in row ${hand.row} (typed by hand) and row ${auto[0].row} (Loyverse) — delete one of them` });
       else if (fee) actions.push({ ...p, action: 'skip', row: hand.row, kept: true, reason: `card fee already entered by hand (row ${hand.row})` });
@@ -534,6 +639,7 @@ function planFees(totals, existingRows, rate, shops = FEE_SHOPS) {
     if (fee < 0) { actions.push({ ...p, action: 'skip', reason: 'card refunds are larger than card sales — enter the card fee by hand' }); continue; }
     if (!auto.length) { if (fee > 0) actions.push({ ...p, action: 'add' }); continue; }
     const cur = auto[0];
+    if (isEdited(cur)) { actions.push(editedSkip(p, cur, 'the card fee')); continue; }
     const sheet = round2(cur.bankOut);
     const dup = auto.length > 1 ? `duplicate card fee rows ${auto.slice(1).map((r) => r.row).join(', ')} — delete them` : undefined;
     if (sheet === fee) { actions.push({ ...p, action: 'unchanged', row: cur.row, reason: dup }); continue; }
@@ -554,7 +660,7 @@ function planFees(totals, existingRows, rate, shops = FEE_SHOPS) {
 function payoutClash(existingRows, entries) {
   for (const e of entries) {
     if (!PAYOUT_CATEGORIES.includes(e.category) || !(num(e.cashOut) > 0)) continue;
-    const imported = existingRows.filter((r) => r.enteredBy === TAG && r.date === e.date && r.shop === e.shop && PAYOUT_CATEGORIES.includes(r.category));
+    const imported = existingRows.filter((r) => isImported(r) && r.date === e.date && r.shop === e.shop && PAYOUT_CATEGORIES.includes(r.category));
     if (imported.length) {
       const [y, m, d] = e.date.split('-');
       const list = imported.slice(0, 6).map((r) => `${r.notes.replace(/ · \d\d:\d\d$/, '')} ฿${r.cashOut}`).join(', ');
@@ -571,7 +677,7 @@ function loyverseClash(existingRows, entries) {
   for (const e of entries) {
     const neighbourCard = e.category === 'Credit Sale' && e.shop !== 'Palladium';
     if (e.category !== 'Retail Sale' && !neighbourCard) continue;
-    const hit = existingRows.find((r) => r.enteredBy === TAG && r.date === e.date && r.shop === e.shop
+    const hit = existingRows.find((r) => isImported(r) && r.date === e.date && r.shop === e.shop
       && (r.category === 'Retail Sale' || r.category === 'Credit Sale'));
     if (hit) {
       const [y, m, d] = e.date.split('-');
@@ -581,4 +687,4 @@ function loyverseClash(existingRows, entries) {
   return null;
 }
 
-module.exports = { planCounts, COUNT_FROM, TAG, TIMEZONE, lvGetAll, lvPost, localDate, localTime, addDays, mapStores, mapDevices, shopResolver, neighbourAccounts, dailyTotals, cardReceipts, isQr, QR_TO_BANK_FROM, planSync, planMovements, planFees, FEE_CATEGORY, FEE_SHOPS, loyverseClash, payoutClash };
+module.exports = { ID_COL, DELETED_TAB, isImported, rowIdOf, deletedKeys, dropDeleted, deletedEntry, planCounts, COUNT_FROM, TAG, TIMEZONE, lvGetAll, lvPost, localDate, localTime, addDays, mapStores, mapDevices, shopResolver, neighbourAccounts, dailyTotals, cardReceipts, isQr, QR_TO_BANK_FROM, planSync, planMovements, planFees, FEE_CATEGORY, FEE_SHOPS, loyverseClash, payoutClash };

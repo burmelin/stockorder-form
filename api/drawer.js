@@ -164,7 +164,7 @@ module.exports = async function handler(req, res) {
       if (plan.error) return res.status(400).json({ error: plan.error });
       if (plan.already) return res.json({ ok: true, already: true });
       if (nextRow > lastRow) return res.status(500).json({ error: sheetFullError(lastRow) });
-      const values = [plan.values];
+      const values = [[...plan.values, null, null, '']]; // M, N untouched; O: no Loyverse ID
       // Google picks the row (see appendMasterRows), so a save at the same moment can't take it
       const { startRow: savedRow } = await appendMasterRows(sheets, values);
       const lost = await verifyWritten(sheets, savedRow, values);

@@ -53,3 +53,10 @@ test('rows saved off column A or the wrong count are reported, not hidden', asyn
   await assert.rejects(appendMasterRows(appendSheets("'Master Entry'!K941:V941", []), [['a']]), /unexpected place/);
   await assert.rejects(appendMasterRows(appendSheets("'Master Entry'!A941:L941", []), [['a'], ['b']]), /instead of 2/);
 });
+
+test('rows up to column O (Loyverse ID) go to Google unchanged, M and N left alone', async () => {
+  const seen = [];
+  const row = ['12/12/2026', 'Nana', '', 'Retail Sale', null, 500, '', '', '', '', 'Loyverse', 'note', null, null, 'r:abc'];
+  assert.deepEqual(await appendMasterRows(appendSheets("'Master Entry'!A941:O941", seen), [row]), { startRow: 941, endRow: 941 });
+  assert.deepEqual(seen[0].requestBody.values[0], row);
+});

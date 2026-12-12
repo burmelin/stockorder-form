@@ -84,6 +84,8 @@ function buildRow(entry, idx) {
       amounts.creditAmount || '',                         // J Credit Sale Amount
       'App',                                              // K Entered By
       notes,                                              // L Notes
+      null, null,                                         // M, N untouched
+      '',                                                 // O Loyverse ID: none (clears a leftover mark)
     ],
   };
 }
