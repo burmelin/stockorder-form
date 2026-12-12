@@ -170,3 +170,81 @@ test('advances: pay taken but not typed in POS counts as taken, no cash row', ()
   const dec = advancesFor(rows, NAMES, {}, [], '2026-12', '2026-11-01', { taken });
   assert.equal(dec.staff.find((x) => x.name === 'Sunil GTM').took, 0);
 });
+
+// ---- Closing a pay month (Payday → Close) ----
+const { closedFromRows } = require('../api/_advances');
+const PAY = { 'Kumar Giri': 15000, 'Sunil GTM': 12000 };
+const DEC_COMM = { '2026-12': { 'Kumar Giri': 3000 }, '2027-01': {} };
+
+test('close: took more than they should get is carried into next month as owed', () => {
+  const rows = [
+    adv(1, '2026-12-30', 'Kumar Giri salary · 20:00', 20000),           // should get 18,000: 2,000 too much
+    adv(2, '2026-12-31', 'Sunil salary · 20:00', 12000),                // right amount
+  ];
+  const closed = closedFromRows([['2026-12', 'Kumar Giri', 18000, 20000, '2027-01-03'], ['2026-12', 'Sunil GTM', 12000, 12000, '2027-01-03']]);
+  const dec = advancesFor(rows, NAMES, PAY, [], '2026-12', '2026-11-01', { closed, commissions: DEC_COMM, today: '2027-01-03' });
+  const k = dec.staff.find((s) => s.name === 'Kumar Giri');
+  assert.deepEqual([k.took, k.overpaid, k.owes, k.owesAfter, k.closedShouldGet], [20000, 2000, 0, 2000, 18000]);
+  assert.deepEqual(dec.closed, { closedOn: '2027-01-03' });
+  assert.equal(dec.staff.find((s) => s.name === 'Sunil GTM').overpaid, 0);
+
+  const jan = advancesFor(rows, NAMES, PAY, [], '2027-01', '2026-11-01', { closed, commissions: DEC_COMM, today: '2027-01-10' });
+  const kj = jan.staff.find((s) => s.name === 'Kumar Giri');
+  assert.deepEqual([kj.owes, kj.carriedIn], [2000, 2000]);
+  assert.ok(kj.items.some((i) => i.carried && i.fromMonth === '2026-12' && i.amount === 2000 && i.thisMonth));
+});
+
+test('close: without closing, taking too much is not carried (as before)', () => {
+  const rows = [adv(1, '2026-12-30', 'Kumar Giri salary', 20000)];
+  const jan = advancesFor(rows, NAMES, PAY, [], '2027-01', '2026-11-01', { commissions: DEC_COMM, today: '2027-01-10' });
+  assert.equal(jan.staff.find((s) => s.name === 'Kumar Giri').owes, 0);
+});
+
+test('close: salary taken after the closing day counts for the next month', () => {
+  const rows = [
+    adv(1, '2027-01-02', 'Kumar Giri salary', 18000),   // before closing: December pay
+    adv(2, '2027-01-04', 'Kumar Giri salary', 5000),    // after closing on 3 Jan: January pay
+  ];
+  const closed = closedFromRows([['2026-12', 'Kumar Giri', 18000, 18000, '2027-01-03']]);
+  const dec = advancesFor(rows, NAMES, PAY, [], '2026-12', '2026-11-01', { closed, commissions: DEC_COMM, today: '2027-01-05' });
+  assert.equal(dec.staff.find((s) => s.name === 'Kumar Giri').took, 18000);
+  const jan = advancesFor(rows, NAMES, PAY, [], '2027-01', '2026-11-01', { closed, commissions: DEC_COMM, today: '2027-01-05' });
+  assert.equal(jan.staff.find((s) => s.name === 'Kumar Giri').took, 5000);
+  // not closed: both still count for December (the 1st-5th rule)
+  const open = advancesFor(rows, NAMES, PAY, [], '2026-12', '2026-11-01', { commissions: DEC_COMM, today: '2027-01-05' });
+  assert.equal(open.staff.find((s) => s.name === 'Kumar Giri').took, 23000);
+});
+
+test('close: should get is kept as saved at closing, and a shortfall pays back an advance', () => {
+  const rows = [
+    adv(1, '2026-12-10', 'Kumar advance', 4000),
+    adv(2, '2026-12-30', 'Kumar Giri salary', 15000),   // 3,000 less than the 18,000 saved
+  ];
+  // commission changed after closing (5,000 now): the saved 18,000 still counts
+  const closed = closedFromRows([['2026-12', 'Kumar Giri', 18000, 15000, '2026-12-31']]);
+  const comm = { '2026-12': { 'Kumar Giri': 5000 } };
+  const dec = advancesFor(rows, NAMES, PAY, [], '2026-12', '2026-11-01', { closed, commissions: comm, today: '2026-12-31' });
+  const k = dec.staff.find((s) => s.name === 'Kumar Giri');
+  assert.deepEqual([k.owes, k.cut, k.overpaid, k.owesAfter], [4000, 3000, 0, 1000]);
+  const jan = advancesFor(rows, NAMES, PAY, [], '2027-01', '2026-11-01', { closed, commissions: comm, today: '2027-01-10' });
+  const kj = jan.staff.find((s) => s.name === 'Kumar Giri');
+  assert.deepEqual([kj.owes, kj.earlierCuts], [1000, 3000]);
+});
+
+test('close: overpay carried, then paid back by taking less the month after', () => {
+  const rows = [
+    adv(1, '2026-12-30', 'Kumar Giri salary', 20000),   // 2,000 too much in December
+    adv(2, '2027-01-30', 'Kumar Giri salary', 14000),   // January: should get 15,000, took 1,000 less
+  ];
+  const closed = closedFromRows([['2026-12', 'Kumar Giri', 18000, 20000, '2027-01-02'], ['2027-01', 'Kumar Giri', 15000, 14000, '2027-01-31']]);
+  const jan = advancesFor(rows, NAMES, PAY, [], '2027-01', '2026-11-01', { closed, commissions: DEC_COMM, today: '2027-01-31' });
+  const k = jan.staff.find((s) => s.name === 'Kumar Giri');
+  assert.deepEqual([k.owes, k.cut, k.owesAfter], [2000, 1000, 1000]);
+  const feb = advancesFor(rows, NAMES, PAY, [], '2027-02', '2026-11-01', { closed, commissions: DEC_COMM, today: '2027-02-10' });
+  assert.equal(feb.staff.find((s) => s.name === 'Kumar Giri').owes, 1000);
+});
+
+test('close: rows from the sheet are read safely', () => {
+  const c = closedFromRows([['Month', 'Name'], ['2026-12', 'Kumar Giri', '18,000', '20000', '2027-01-03'], ['2026-12', '', '', '', '2027-01-03'], ['bad', 'x', 1, 1, '2027-01-03']]);
+  assert.deepEqual(c, { '2026-12': { closedOn: '2027-01-03', people: { 'Kumar Giri': { shouldGet: 18000, took: 20000 } } } });
+});
