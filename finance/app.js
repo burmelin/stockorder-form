@@ -44,7 +44,7 @@ function neighbourAccount(shop) {
 }
 
 // ---- Who may open Finance ----
-// Signed in to the staff app through its admin login ("Settings")? Its token, kept by the
+// Signed in to the staff app through its Owner login? Its token, kept by the
 // staff app on this same site, is the only way into Finance. Shop logins don't count.
 function ownerToken() {
   try {
@@ -133,7 +133,7 @@ function dropEdit() {
   $('rowCustomer').hidden = true;
   $('rowShop').hidden = false;
 }
-let addSub = 'daily';   // which half of Add was open last
+let addSub = 'record';  // Add opens the one-off entry (the Day sheet is hidden from the owner, 12 Dec)
 function openAdd(sub) {
   addSub = sub;
   showPage(sub);
@@ -271,7 +271,7 @@ function renderSyncStatus(d) {
   const stale = !(hours < 36);
   const at = when.toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
   let text = `Last Loyverse import: ${at} · `;
-  if (!s.ok) text += `FAILED: ${s.message} · open Add → Day sheet → Check Loyverse to retry`;
+  if (!s.ok) text += `FAILED: ${s.message} · tap Check Loyverse on Home to retry`;
   else text += `OK${s.added || s.updated ? ` (${s.added} added, ${s.updated} updated)` : ''}${s.message && s.message !== 'nothing new' ? ` · ${s.message}` : ''}`;
   if (s.ok && stale) text += ' · no import for over a day: check it ran';
   el.className = 'sync-status' + (!s.ok || stale ? ' bad' : '');
@@ -329,7 +329,7 @@ async function refreshAll() {
         const data = await resp.json();
         if (resp.ok) {
           const check = data.results.filter((p) => p.action === 'skip' && !p.kept).length + data.warnings.length;
-          if (check) showToast(`Loyverse: ${check} thing${check === 1 ? '' : 's'} to check, see Add, Day sheet, Check Loyverse`, 'error');
+          if (check) showToast(`Loyverse: ${check} thing${check === 1 ? '' : 's'} to check, see Check Loyverse on Home`, 'error');
           else showToast('Up to date with Loyverse ✓', 'success');
         } else if (resp.status !== 400) {
           showToast(`Could not get today from Loyverse: ${data.error || 'server error'}. Showing the sheet as it is.`, 'error');
@@ -1255,10 +1255,10 @@ function lvChunks(from, to) {
 
 async function runLoyverse(dryRun) {
   const from = $('lvFrom').value, to = $('lvTo').value;
-  if (!from || !to) return showToast('Pick both dates', 'error', 'dailyToast');
-  if (from > to) return showToast('The first date must be before the second', 'error', 'dailyToast');
+  if (!from || !to) return showToast('Pick both dates', 'error', 'lvToast');
+  if (from > to) return showToast('The first date must be before the second', 'error', 'lvToast');
   const { chunks, count } = lvChunks(from, to);
-  if (count > LV_MAX_DAYS) return showToast('Pick at most 3 months at a time', 'error', 'dailyToast');
+  if (count > LV_MAX_DAYS) return showToast('Pick at most 3 months at a time', 'error', 'lvToast');
 
   const btn = dryRun ? $('lvCheckBtn') : $('lvSaveBtn');
   const label = btn.textContent;
@@ -1283,12 +1283,12 @@ async function runLoyverse(dryRun) {
     renderLoyverse(merged);
     if (!dryRun) {
       const n = merged.added + merged.updated;
-      showToast(`Saved ✓ ${n} entr${n === 1 ? 'y' : 'ies'} from Loyverse${merged.mock ? ' (sample mode)' : ''}`, 'success', 'dailyToast');
+      showToast(`Saved ✓ ${n} entr${n === 1 ? 'y' : 'ies'} from Loyverse${merged.mock ? ' (sample mode)' : ''}`, 'success', 'lvToast');
       loadDashboardSoon();
     }
   } catch (err) {
     // Every save is safe to repeat (rows are updated, never duplicated), so just retry.
-    showToast(`${err.message}${dryRun ? '' : ' — part may be saved; tap Check again'}`, 'error', 'dailyToast');
+    showToast(`${err.message}${dryRun ? '' : ' — part may be saved; tap Check again'}`, 'error', 'lvToast');
   } finally {
     btn.disabled = false; btn.textContent = label;
   }
@@ -1480,7 +1480,7 @@ function renderCommission() {
 
 // One staff list with days off (− / + or type it) and the amount to pay; group is 't21' or 'nana'
 function commStaffRows(group, names, each) {
-  if (!names.length) return { html: '<li><div class="row"><span class="name">No staff found<span class="sub">Add them in Burmelin Office: Settings → Staff.</span></span></div></li>', total: 0 };
+  if (!names.length) return { html: '<li><div class="row"><span class="name">No staff found<span class="sub">Add them in Staff &amp; Leave → Staff.</span></span></div></li>', total: 0 };
   let total = 0;
   const html = names.map((name, i) => {
     const off = getOff(COMM.month, name);
@@ -1569,7 +1569,7 @@ function renderAdvances() {
   $('advNote').textContent = a.staffNote || '';
   $('advNote').hidden = !a.staffNote;
   if (!a.staff.length) {
-    $('advStaff').innerHTML = '<li><div class="row"><span class="name">No staff found<span class="sub">Add them in Burmelin Office: Settings → Staff.</span></span></div></li>';
+    $('advStaff').innerHTML = '<li><div class="row"><span class="name">No staff found<span class="sub">Add them in Staff &amp; Leave → Staff.</span></span></div></li>';
   } else {
     $('advStaff').innerHTML = a.staff.map((p, i) => {
       return `<li><div class="row adv-row">

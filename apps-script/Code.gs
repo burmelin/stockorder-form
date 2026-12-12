@@ -1777,7 +1777,7 @@ function verifyOwner(password) {
     var reset = applyResetPassword('Owner', password);
     if (reset && reset.error) return { success: false, error: reset.error, showError: true };
     if (!reset) {
-      if (!OWNER_PASS) return { success: false, error: 'No Settings password yet. Type one in the Logins tab, row "Owner", then log in with it.', showError: true };
+      if (!OWNER_PASS) return { success: false, error: 'No Owner password yet. Type one in the Logins tab, row "Owner", then log in with it.', showError: true };
       return { success: false, error: 'Wrong password.' };
     }
   }
@@ -2136,7 +2136,7 @@ function leaveRequest(b, type, dates, reason, half) {
     if (to) GmailApp.sendEmail(to, 'Leave request: ' + s.name + ', ' + what + ', ' + when,
       s.name + ' asked for ' + what.toLowerCase() + ' on ' + when + '.\n'
       + (reason ? 'Reason: ' + reason + '\n' : '') + (warning ? '\nNote: ' + warning + '.\n' : '')
-      + '\nApprove or decline it in the app: on the login screen choose Settings. https://stockorder-form.vercel.app',
+      + '\nApprove or decline it in the app: on the login screen choose Owner, then tap Staff & Leave. https://stockorder-form.vercel.app',
       { name: BUSINESS_NAME + ' – Leave' });
   } catch (e) {}
   var out = leaveMine(b);
