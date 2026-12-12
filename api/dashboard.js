@@ -2,7 +2,7 @@
 // Mirrors the spreadsheet's own Dashboard formulas exactly.
 const { askScript, readMasterEntry, lastSync, SHEET_ID, MOCK, MOCK_CUSTOMER_SHOPS, getSheetsClient, checkPin, serialToDate, num, customerShopMap } = require('./_google');
 
-const { needsList } = require('./_needs');
+const { needsList, sheetHealth } = require('./_needs');
 
 const COLLECTION = 'Collection (to Palladium)';
 
@@ -19,15 +19,19 @@ async function needsYou(req, res) {
     }, []) });
   }
   try {
-    const [script, master] = await Promise.all([
+    const sheets = getSheetsClient();
+    const [script, master, props] = await Promise.all([
       askScript('ownerNeedsYou', { token: String(req.headers['x-owner-token'] || '').trim() }),
-      readMasterEntry(getSheetsClient()),
+      readMasterEntry(sheets),
+      sheets.spreadsheets.get({ spreadsheetId: SHEET_ID, fields: 'properties(locale,timeZone)' })
+        .then((r) => r.data.properties).catch((err) => { console.error(err); return null; }),
     ]);
+    const health = sheetHealth(props, master);
     if (!script || script.success !== true) {
       // an Apps Script from before this list (it is deployed by itself after a merge)
-      return res.json({ items: [], note: (script && script.error) || 'The stock list could not be read' });
+      return res.json({ items: health, note: (script && script.error) || 'The stock list could not be read' });
     }
-    return res.json({ items: needsList(script, master.rows) });
+    return res.json({ items: needsList(script, master.rows).concat(health) });
   } catch (err) {
     console.error(err);
     return res.status(500).json({ error: 'Could not check: ' + err.message });

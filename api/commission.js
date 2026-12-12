@@ -5,11 +5,10 @@
 // Staff come from the Stock & Orders sheet's Staff tab (the one real staff list, edited in the
 // app under Settings → Staff): people whose "Works at" includes Bicasso 1 or 2, or Nana, and not
 // the warehouse (Palladium). The finance robot account needs Viewer access to that sheet.
-const { SHEET_ID, MOCK, getSheetsClient, checkPin, readMasterEntry } = require('./_google');
+const { SHEET_ID, MOCK, getSheetsClient, checkPin, readMasterEntry, readStockSheet } = require('./_google');
 const { localDate } = require('./_loyverse');
 const { commissionFor, nanaCommissionFor, BONUS_BANDS } = require('./_commission');
 
-const STOCK_SHEET_ID = process.env.STOCK_SHEET_ID || '1RsicbmRnmQYRZJE37sydQ2sxMxIzQXfk5ke4aB6ATBM';
 
 // { bicasso: [names], nana: [names] } from the Stock app's Staff tab (columns found by header)
 function staffFromStockRows(values) {
@@ -111,8 +110,8 @@ module.exports = async function handler(req, res) {
     const soft = (p) => p.then((r) => r, (err) => ({ err }));
     const [master, stock, leave, saved] = await Promise.all([
       readMasterEntry(sheets),
-      soft(sheets.spreadsheets.values.get({ spreadsheetId: STOCK_SHEET_ID, range: "'Staff'!A1:J60" })),
-      soft(sheets.spreadsheets.values.get({ spreadsheetId: STOCK_SHEET_ID, range: "'Leave'!A1:K" })),
+      soft(readStockSheet(sheets, "'Staff'!A1:J60")),
+      soft(readStockSheet(sheets, "'Leave'!A1:K")),
       soft(sheets.spreadsheets.values.get({ spreadsheetId: SHEET_ID, range: `'${DAYS_OFF_TAB}'!A2:C` })),
     ]);
     const daysOff = {

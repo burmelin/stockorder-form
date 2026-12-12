@@ -1807,7 +1807,18 @@ function getSalesReport(b, days) {
 // setupDailyBackup() can still be run by hand from the Apps Script editor.
 var BACKUP_FOLDER = 'Burmelin Backups';
 var BACKUP_KEEP   = 30;
-var FINANCE_SHEET_ID = '1UG4WQG3vOiytArJT1U03CdQPwjPlMb9-3wy1OGzoLmw';
+// The Finance sheet's address is not kept in this public code (audit, 12 Dec 2026): it is the
+// Script Property FINANCE_SHEET_ID. Until that is set, the backup finds the sheet by its name.
+var FINANCE_SHEET_NAME = 'Burmelin_Finance_NewX';
+function financeSheetFile() {
+  var id = String(PropertiesService.getScriptProperties().getProperty('FINANCE_SHEET_ID') || '').trim();
+  if (id) return DriveApp.getFileById(id);
+  var it = DriveApp.getFilesByName(FINANCE_SHEET_NAME);
+  if (!it.hasNext()) throw new Error('No Script Property FINANCE_SHEET_ID, and no file named ' + FINANCE_SHEET_NAME);
+  var file = it.next();
+  PropertiesService.getScriptProperties().setProperty('FINANCE_SHEET_ID', file.getId());   // found once, kept
+  return file;
+}
 
 function backupOne(file, folder, stamp) {
   var base = file.getName() + ' — backup ';
@@ -1824,7 +1835,7 @@ function dailyBackup() {
   var folder = it.hasNext() ? it.next() : DriveApp.createFolder(BACKUP_FOLDER);
   var stamp = Utilities.formatDate(new Date(), Session.getScriptTimeZone(), 'yyyy-MM-dd HH:mm');
   backupOne(DriveApp.getFileById(ss.getId()), folder, stamp);
-  try { backupOne(DriveApp.getFileById(FINANCE_SHEET_ID), folder, stamp); }
+  try { backupOne(financeSheetFile(), folder, stamp); }
   catch (e) { console.error('Finance sheet backup failed: ' + e); }
 }
 

@@ -8,12 +8,11 @@
 // GET  /api/timecards?cash=1&from=&to= — cash check per POS shift (starting, expected and
 //      counted cash), live from Loyverse (api/_cashshifts.js).
 // Saved in the Finance sheet, tab "Timecards". Owner login only.
-const { SHEET_ID, MOCK, getSheetsClient, checkPin, readMasterEntry } = require('./_google');
+const { SHEET_ID, MOCK, getSheetsClient, checkPin, readMasterEntry, readStockSheet } = require('./_google');
 const { localDate } = require('./_loyverse');
 const { businessDay } = require('../finance/timecards');
 const { cashShifts, mockCash, checkRange } = require('./_cashshifts');
 
-const STOCK_SHEET_ID = process.env.STOCK_SHEET_ID || '1RsicbmRnmQYRZJE37sydQ2sxMxIzQXfk5ke4aB6ATBM';
 
 const TAB = 'Timecards';
 const HEADERS = ['Day', 'Employee', 'Shop', 'Clock in', 'Clock out', 'Hours', 'Loyverse store', 'Uploaded'];
@@ -178,7 +177,7 @@ module.exports = async function handler(req, res) {
   }
   try {
     const sheets = getSheetsClient();
-    const leaveRead = sheets.spreadsheets.values.get({ spreadsheetId: STOCK_SHEET_ID, range: "'Leave'!A1:K" }).then((r) => r, (err) => ({ err }));
+    const leaveRead = readStockSheet(sheets, "'Leave'!A1:K").then((r) => r, (err) => ({ err }));
     const values = (await readAll(sheets)) || [];
     const lv = await leaveRead;
     if (lv.err) console.error('Leave tab:', lv.err.message);

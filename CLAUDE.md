@@ -41,10 +41,15 @@ Names in the Finance sheet: **Warehouse** = the Palladium manager's cash drawer.
   - Apps Script secrets live in **Script Properties** (EMPLOYEE_PASS, PASS_BICASSO_1, PASS_BICASSO_2,
     PASS_BICASSO_NANA, OWNER_PASS, TOKEN_SECRET).
   - Finance secrets live in **Vercel → Environment Variables** (GOOGLE_PRIVATE_KEY, LOYVERSE_TOKEN, CRON_SECRET, ...).
+  - The sheets' addresses are kept there too, not in code: SHEET_ID (Finance), STOCK_SHEET_ID (Stock);
+    Apps Script reads the Finance sheet's from the Script Property FINANCE_SHEET_ID.
   - If a password or key is ever found in the code or its history, **replace it at the source** (change the
     password, or make a new key where it was issued, then delete the old one). Deleting the line is not enough.
 - Change Apps Script only in `apps-script/`. Edits in the Apps Script editor are overwritten by the next deploy.
 - Don't sort or hand-edit the Stock History tab; the app reads it from the bottom.
+- Never change the Finance sheet's region (File → Settings → Locale must stay United States): the app
+  writes dates as month/day, so another region swaps day and month. Time zone should be Bangkok.
+  Finance Home's "Needs you" list warns if either changes, and when Master Entry is close to full.
 - Money changes need tests in `test/`. Run `npm test` before every PR.
 - A change that rewrites existing money rows in the sheet needs the owner's OK first.
 - **Never merge without the owner's clear "yes" in the chat.** Open the pull request, explain it in plain words, and wait.
