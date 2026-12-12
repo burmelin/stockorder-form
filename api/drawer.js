@@ -8,6 +8,10 @@
 //        pay 'unpaid' → Credit Sale to the account "Palladium Unpaid" (the buyer owes it; `who` is needed)
 //        ref is the sale's id from the phone (also in the Stock sheet's Sales Log). It goes in the
 //        notes as "Ref <id>"; a second save with the same ref (a retry) writes nothing.
+//   POST { kind:'collection', amount, who }
+//        cash taken from the drawer to the office (Office Cash): "Collection (to Palladium)", Cash Out,
+//        note "Collection <who>". Finance adds it to Office Cash, like shop collections. It can't be
+//        more than the cash in hand. An expense whose note starts with "Collection" is saved this way too.
 //   POST { kind:'paid', ref, pay }        an unpaid sale is paid: Customer Payment from "Palladium Unpaid",
 //        Cash In (drawer) or Bank In, for the whole amount. A second "paid" for the same ref writes nothing.
 //   DELETE { row, original }              takes back one of today's entries made from the drawer screen
@@ -21,6 +25,8 @@ const { SHEET_ID, MOCK, DRAWER, getSheetsClient, checkDrawer, num, readMasterEnt
 const BY = 'Palladium manager';   // Entered By for rows made on this screen
 const UNPAID = 'Palladium Unpaid'; // credit account for sales not paid yet
 const PAYS = ['cash', 'bank', 'unpaid'];
+const COLLECTION = 'Collection (to Palladium)'; // "Palladium" in the sheet = Office Cash
+const cashInHand = (rows) => rows.filter((r) => r.shop === DRAWER).reduce((n, r) => n + r.cashIn - r.cashOut, 0);
 
 // Today in Thailand, YYYY-MM-DD
 const today = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Bangkok' }).format(new Date());
@@ -43,7 +49,7 @@ function unpaidList(rows) {
 // Drawer rows -> what the screen shows
 function summarize(rows, day) {
   const mine = rows.filter((r) => r.shop === DRAWER);
-  const cash = mine.reduce((n, r) => n + r.cashIn - r.cashOut, 0);
+  const cash = cashInHand(rows);
   const month = day.slice(0, 7);
   const entries = mine.filter((r) => r.date.slice(0, 7) === month && (r.cashIn || r.cashOut || r.bankIn || r.bankOut || r.credit)).map((r) => {
     const sale = r.category === 'Retail Sale' || isUnpaidSale(r);
@@ -73,6 +79,20 @@ function planRow(b, rows, day, by) {
   const date = `${m}/${d}/${y}`;
   const enteredBy = by === 'Owner' ? 'App' : BY;
   const row = (customer, category, f, g, h, j, notes) => [date, DRAWER, customer, category, null, f || '', g || '', h || '', '', j || '', enteredBy, notes];
+
+  // "Collection Sonu" typed as an expense is really cash given to the office (11 Dec, row 924)
+  if (b.kind === 'expense' && /^\s*collect/i.test(String(b.note || ''))) {
+    b = { kind: 'collection', amount: b.amount, who: String(b.note).trim().replace(/^collect\w*\s*/i, '') };
+  }
+
+  if (b.kind === 'collection') {
+    const amount = Math.round(num(b.amount) * 100) / 100;
+    const who = String(b.who || '').replace(/\s+/g, ' ').trim().slice(0, 40);
+    if (!(amount > 0) || amount > 500000) return { error: 'Type the amount in baht' };
+    const have = cashInHand(rows);
+    if (amount > have) return { error: `The drawer has only ฿${Math.round(have).toLocaleString('en-US')}. Check the amount.` };
+    return { values: row('', COLLECTION, 0, 0, amount, 0, who ? 'Collection ' + who : 'Collection') };
+  }
 
   if (b.kind === 'expense') {
     const amount = Math.round(num(b.amount) * 100) / 100;
@@ -112,7 +132,7 @@ function planRow(b, rows, day, by) {
     return { values: row(UNPAID, 'Customer Payment', pay === 'cash' ? sale.credit : 0, pay === 'bank' ? sale.credit : 0, 0, 0, note) };
   }
 
-  return { error: 'Pick Sale or Expense' };
+  return { error: 'Pick Sale, Expense or Given to office' };
 }
 
 module.exports = async function handler(req, res) {
@@ -203,3 +223,4 @@ module.exports.summarize = summarize;
 module.exports.planRow = planRow;
 module.exports.refOf = refOf;
 module.exports.UNPAID = UNPAID;
+module.exports.COLLECTION = COLLECTION;
