@@ -25,11 +25,19 @@
 //   "Salary Taken"        Date | Name | Amount | Note: pay a person took from a drawer but never
 //                         typed in Loyverse (e.g. commission). Counts as taken on Payday; no
 //                         cash moves in Finance.
+//   "Pay Months Closed"   Month | Name | Should get | Took | Closed on: the owner closed that
+//                         month's pay on Payday. "Should get" is kept as it was at closing.
+//
+// Closing a month (from CUTS_FROM on, oldest first): salary pay-outs dated after the closing
+// day no longer count for it, they count for the next month. Whoever took more than they
+// should get carries the extra into the next month as an amount they owe (like an advance),
+// paid back the same way. Whoever took less while owing an advance pays it back at closing.
 const SALARY_TAB = 'Staff Salary';
 const DEDUCTIONS_TAB = 'Advance Deductions';
 const OWNERS_TAB = 'Advance Names';
 const OPENING_TAB = 'Advance Opening';
 const TAKEN_TAB = 'Salary Taken';
+const CLOSED_TAB = 'Pay Months Closed';
 const NOT_STAFF = '-';
 const advanceKey = (r) => [r.date, r.shop, r.notes || ''].join('|');
 // Advances in Master Entry are counted from this day, when the owner started tracking them in
@@ -38,16 +46,33 @@ const ADVANCES_FROM = '2026-11-01';
 const CUTS_FROM = '2026-12';
 const PAYDAY_DAYS = 5;
 
+// Closed months from the "Pay Months Closed" rows: { 'YYYY-MM': { closedOn, people: { name: { shouldGet, took } } } }
+function closedFromRows(values) {
+  const out = {};
+  for (const r of values) {
+    const month = String(r[0] || '').trim(), name = String(r[1] || '').trim(), on = String(r[4] || '').trim();
+    if (!/^\d{4}-\d{2}$/.test(month) || !/^\d{4}-\d{2}-\d{2}$/.test(on)) continue;
+    const c = out[month] || (out[month] = { closedOn: on, people: {} });
+    if (on > c.closedOn) c.closedOn = on;
+    if (name) c.people[name] = { shouldGet: money(r[2]), took: money(r[3]) };
+  }
+  return out;
+}
 const isAdvance = (r) => r.category === 'Salary' && /advance/i.test(r.notes || '');
 const isSalary = (r) => r.category === 'Salary' && !/advance/i.test(r.notes || '') && /salar/i.test(r.notes || '');
 // Which month's pay a salary pay-out is: the 1st to the 5th still belong to last month
-function salaryMonth(date) {
-  const [y, m, d] = date.split('-').map(Number);
-  if (d > PAYDAY_DAYS) return date.slice(0, 7);
-  const p = new Date(Date.UTC(y, m - 2, 1));
-  return `${p.getUTCFullYear()}-${String(p.getUTCMonth() + 1).padStart(2, '0')}`;
-}
+// A month closed by the owner takes no pay-outs dated after its closing day: they move on.
 const nextMonth = (month) => { const [y, m] = month.split('-').map(Number); const n = new Date(Date.UTC(y, m, 1)); return `${n.getUTCFullYear()}-${String(n.getUTCMonth() + 1).padStart(2, '0')}`; };
+function salaryMonth(date, closed = {}) {
+  const [y, m, d] = date.split('-').map(Number);
+  let month = date.slice(0, 7);
+  if (d <= PAYDAY_DAYS) {
+    const p = new Date(Date.UTC(y, m - 2, 1));
+    month = `${p.getUTCFullYear()}-${String(p.getUTCMonth() + 1).padStart(2, '0')}`;
+  }
+  while (closed[month] && date > closed[month].closedOn) month = nextMonth(month);
+  return month;
+}
 // A month is over once its payday days have passed
 const monthOver = (month, today) => !!today && today > `${nextMonth(month)}-${String(PAYDAY_DAYS).padStart(2, '0')}`;
 // Advance paid back on payday: what they took less than they should get, up to what they owe
@@ -122,7 +147,7 @@ function deductionsFromRows(values) {
 // advances, and unmatched salary pay-outs of this month).
 function advancesFor(rows, names, salaries, deductions, month, from = ADVANCES_FROM, extra = {}) {
   const owners = extra.owners || {}, openings = extra.openings || [], commissions = extra.commissions || {};
-  const takenNoCash = extra.taken || [];
+  const takenNoCash = extra.taken || [], closed = extra.closed || {};
   const today = extra.today || '', cutsFrom = extra.cutsFrom === undefined ? CUTS_FROM : extra.cutsFrom;
   const end = month + '-31';
   const people = new Map(names.map((n) => [n, { name: n, salary: salaries[n] || 0, taken: 0, adv: [], earlierCuts: 0, cuts: [], took: {}, items: [], salaryItems: [] }]));
@@ -145,7 +170,7 @@ function advancesFor(rows, names, salaries, deductions, month, from = ADVANCES_F
       p.adv.push({ date: r.date, amount });
       p.items.push({ row: r.row, date: r.date, shop: r.shop, amount, notes: r.notes, thisMonth });
     } else if (isSalary(r)) {
-      const sm = salaryMonth(r.date);
+      const sm = salaryMonth(r.date, closed);
       if (sm > month || (from && sm < from.slice(0, 7))) continue;
       const name = whose(r);
       if (name === NOT_STAFF) continue;
@@ -158,7 +183,7 @@ function advancesFor(rows, names, salaries, deductions, month, from = ADVANCES_F
   }
   // Pay taken but never typed in Loyverse: counts as taken, no cash
   for (const t of takenNoCash) {
-    const p = people.get(t.name), sm = salaryMonth(t.date);
+    const p = people.get(t.name), sm = salaryMonth(t.date, closed);
     if (!p || sm > month || (from && sm < from.slice(0, 7))) continue;
     p.took[sm] = (p.took[sm] || 0) + t.amount;
     if (sm === month) p.salaryItems.push({ row: 0, date: t.date, shop: 'not typed', amount: t.amount, notes: t.note || 'taken, not typed in POS' });
@@ -176,23 +201,42 @@ function advancesFor(rows, names, salaries, deductions, month, from = ADVANCES_F
   const owedAt = (p, m) => p.adv.filter((a) => a.date <= m + '-31').reduce((n, a) => n + a.amount, 0)
     - p.cuts.filter((c) => c.month < m).reduce((n, c) => n + c.amount, 0);
   const over = monthOver(month, today);
+  // Should get for a month: as saved when it was closed, else salary + commission now
+  const shouldGetIn = (p, m) => {
+    const saved = closed[m] && closed[m].people[p.name];
+    return saved ? saved.shouldGet : p.salary + Math.round((commissions[m] || {})[p.name] || 0);
+  };
+  const overpaidIn = (p, m) => (closed[m] && cutsFrom && m >= cutsFrom ? Math.max(0, (p.took[m] || 0) - shouldGetIn(p, m)) : 0);
+  const thisClosed = !!(closed[month] && cutsFrom && month >= cutsFrom);
   const staff = [...people.values()].map((p) => {
-    // Earlier months' paybacks, oldest first, each one limited by what was owed then
+    // Earlier months, oldest first: advance paid back (each limited by what was owed then), and
+    // in a closed month, pay taken above what they should get, owed from the next month on
+    let carriedIn = 0;
     if (cutsFrom) {
       for (let m = cutsFrom; m < month; m = nextMonth(m)) {
-        const c = payCut(p.salary + Math.round((commissions[m] || {})[p.name] || 0), p.took[m] || 0, Math.max(0, owedAt(p, m)));
+        const c = payCut(shouldGetIn(p, m), p.took[m] || 0, Math.max(0, owedAt(p, m)));
         if (c) p.cuts.push({ month: m, amount: c });
+        const extra = overpaidIn(p, m);
+        if (extra) {
+          p.adv.push({ date: nextMonth(m) + '-01', amount: extra });
+          p.items.push({ row: 0, date: nextMonth(m) + '-01', shop: 'Carried', amount: extra, notes: `took more salary than they should get in ${m}`, thisMonth: nextMonth(m) === month, carried: true, fromMonth: m });
+          if (nextMonth(m) === month) carriedIn += extra;
+        }
       }
     }
     p.earlierCuts = p.cuts.filter((c) => c.month < month).reduce((n, c) => n + c.amount, 0);
     const owes = Math.max(0, owedAt(p, month));
     const took = p.took[month] || 0;
-    const commission = Math.round((commissions[month] || {})[p.name] || 0);
-    const cut = over && cutsFrom && month >= cutsFrom ? payCut(p.salary + commission, took, owes) : 0;
-    return { name: p.name, salary: p.salary, taken: p.taken, owes, earlierCuts: p.earlierCuts, took, cut, owesAfter: owes - cut,
+    const shouldGet = shouldGetIn(p, month);
+    const cut = (over || thisClosed) && cutsFrom && month >= cutsFrom ? payCut(shouldGet, took, owes) : 0;
+    const overpaid = thisClosed ? overpaidIn(p, month) : 0;
+    const saved = thisClosed ? closed[month].people[p.name] : null;
+    return { name: p.name, salary: p.salary, taken: p.taken, owes, earlierCuts: p.earlierCuts, took, cut, overpaid, carriedIn,
+      closedShouldGet: saved ? saved.shouldGet : null, owesAfter: owes - cut + overpaid,
       items: p.items.sort((a, b) => (a.date < b.date ? -1 : 1)), salaryItems: p.salaryItems.sort((a, b) => (a.date < b.date ? -1 : 1)) };
   });
-  return { month, monthOver: over, cutsFrom, staff, unmatched, unmatchedSalary };
+  return { month, monthOver: over, cutsFrom, staff, unmatched, unmatchedSalary,
+    closed: thisClosed ? { closedOn: closed[month].closedOn } : null };
 }
 
-module.exports = { ADVANCES_FROM, CUTS_FROM, PAYDAY_DAYS, NOT_STAFF, OWNERS_TAB, OPENING_TAB, TAKEN_TAB, takenFromRows, advanceKey, ownersFromRows, openingsFromRows, SALARY_TAB, DEDUCTIONS_TAB, isAdvance, isSalary, salaryMonth, monthOver, payCut, nameInNote, staffNamesFromRows, money, salariesFromRows, deductionsFromRows, advancesFor };
+module.exports = { CLOSED_TAB, closedFromRows, nextMonth, ADVANCES_FROM, CUTS_FROM, PAYDAY_DAYS, NOT_STAFF, OWNERS_TAB, OPENING_TAB, TAKEN_TAB, takenFromRows, advanceKey, ownersFromRows, openingsFromRows, SALARY_TAB, DEDUCTIONS_TAB, isAdvance, isSalary, salaryMonth, monthOver, payCut, nameInNote, staffNamesFromRows, money, salariesFromRows, deductionsFromRows, advancesFor };

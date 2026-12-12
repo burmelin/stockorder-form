@@ -3,21 +3,23 @@
 // POST /api/advances { kind: 'salary', name, amount }        — set a person's monthly salary
 // POST /api/advances { kind: 'owner', key, name }            — whose pay-out a row is
 // POST /api/advances { kind: 'opening', name, amount, date } — an advance from before tracking
+// POST /api/advances { kind: 'close', month, people: [{ name, shouldGet, took }] } — close a pay month
+// POST /api/advances { kind: 'reopen', month }               — open the last closed month again
 // See api/_advances.js for how advances are found and counted. Staff come from the Stock
 // sheet's Staff tab: everyone, shops and Palladium.
 const { SHEET_ID, MOCK, getSheetsClient, checkPin, readMasterEntry } = require('./_google');
 const { localDate } = require('./_loyverse');
-const { ADVANCES_FROM, CUTS_FROM, OWNERS_TAB, OPENING_TAB, TAKEN_TAB, takenFromRows, ownersFromRows, openingsFromRows, SALARY_TAB, DEDUCTIONS_TAB, money, staffNamesFromRows, salariesFromRows, deductionsFromRows, advancesFor } = require('./_advances');
+const { CLOSED_TAB, closedFromRows, ADVANCES_FROM, CUTS_FROM, OWNERS_TAB, OPENING_TAB, TAKEN_TAB, takenFromRows, ownersFromRows, openingsFromRows, SALARY_TAB, DEDUCTIONS_TAB, money, staffNamesFromRows, salariesFromRows, deductionsFromRows, advancesFor } = require('./_advances');
 const { commissionByPerson } = require('./_commission');
 const { staffFromStockRows, leaveDaysFromRows, savedDaysFromRows } = require('./commission');
 
 const nextMonth = (m) => { const [y, n] = m.split('-').map(Number); const d = new Date(Date.UTC(y, n, 1)); return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}`; };
 const STOCK_SHEET_ID = process.env.STOCK_SHEET_ID || '1RsicbmRnmQYRZJE37sydQ2sxMxIzQXfk5ke4aB6ATBM';
-const HEADERS = { [SALARY_TAB]: ['Name', 'Monthly salary'], [OWNERS_TAB]: ['Key', 'Name'], [OPENING_TAB]: ['Date', 'Name', 'Amount', 'Note'] };
+const HEADERS = { [SALARY_TAB]: ['Name', 'Monthly salary'], [OWNERS_TAB]: ['Key', 'Name'], [OPENING_TAB]: ['Date', 'Name', 'Amount', 'Note'], [CLOSED_TAB]: ['Month', 'Name', 'Should get', 'Took', 'Closed on'] };
 
 // Reads a whole tab, making it (with its header row) the first time
 async function readTab(sheets, tab) {
-  const cols = 'A1:' + 'ABCD'[HEADERS[tab].length - 1];
+  const cols = 'A1:' + 'ABCDE'[HEADERS[tab].length - 1];
   try {
     return (await sheets.spreadsheets.values.get({ spreadsheetId: SHEET_ID, range: `'${tab}'!${cols}` })).data.values || [];
   } catch (err) {
@@ -61,13 +63,56 @@ async function saveExtra(req, res) {
   }
 }
 
+// Close a pay month (Payday → Close): saves each person's "should get" as it is now, so later
+// commission changes don't move it, and the day it was closed. Months close oldest first, from
+// CUTS_FROM on, never a month still to come. Reopen = take the last closed month out again.
+async function closeMonth(req, res) {
+  const b = req.body || {};
+  const month = String(b.month || '');
+  if (!/^\d{4}-\d{2}$/.test(month)) return res.status(400).json({ error: 'month must be YYYY-MM' });
+  const today = localDate(Date.now());
+  if (b.kind === 'close') {
+    if (month < CUTS_FROM) return res.status(400).json({ error: 'Months before December 2026 are not closed in the app' });
+    if (month > today.slice(0, 7)) return res.status(400).json({ error: 'This month has not started yet' });
+  }
+  const people = (Array.isArray(b.people) ? b.people : []).slice(0, 200)
+    .map((p) => ({ name: String((p && p.name) || '').trim().slice(0, 100), shouldGet: money(p && p.shouldGet), took: money(p && p.took) }))
+    .filter((p) => p.name);
+  if (MOCK) return res.json({ ok: true, mock: true });
+  try {
+    const sheets = getSheetsClient();
+    const values = await readTab(sheets, CLOSED_TAB);
+    const closed = closedFromRows(values.slice(1));
+    const months = Object.keys(closed).sort();
+    if (b.kind === 'close') {
+      if (closed[month]) return res.status(400).json({ error: 'This month is already closed' });
+      let prev = month.slice(0, 4) + '-' + String(+month.slice(5) - 1).padStart(2, '0');
+      if (month.endsWith('-01')) prev = `${+month.slice(0, 4) - 1}-12`;
+      if (prev >= CUTS_FROM && !closed[prev]) return res.status(400).json({ error: 'Close the month before first' });
+      const rows = (people.length ? people : [{ name: '', shouldGet: 0, took: 0 }]).map((p) => [month, p.name, p.shouldGet, p.took, today]);
+      await sheets.spreadsheets.values.append({ spreadsheetId: SHEET_ID, range: `'${CLOSED_TAB}'!A:E`, valueInputOption: 'RAW', insertDataOption: 'INSERT_ROWS', requestBody: { values: rows } });
+      return res.json({ ok: true, closedOn: today });
+    }
+    if (!closed[month]) return res.status(400).json({ error: 'This month is not closed' });
+    if (months[months.length - 1] !== month) return res.status(400).json({ error: 'Open the later months again first' });
+    const keep = values.filter((r, i) => i === 0 || String(r[0] || '').trim() !== month);
+    await sheets.spreadsheets.values.clear({ spreadsheetId: SHEET_ID, range: `'${CLOSED_TAB}'!A:E` });
+    await sheets.spreadsheets.values.update({ spreadsheetId: SHEET_ID, range: `'${CLOSED_TAB}'!A1`, valueInputOption: 'RAW', requestBody: { values: keep } });
+    res.json({ ok: true });
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({ error: 'Could not save: ' + err.message });
+  }
+}
+
 async function save(req, res) {
   const b = req.body || {};
   if (b.kind === 'owner' || b.kind === 'opening') return saveExtra(req, res);
+  if (b.kind === 'close' || b.kind === 'reopen') return closeMonth(req, res);
   const name = String(b.name || '').trim().slice(0, 100);
   const amount = money(b.amount);
   if (!name) return res.status(400).json({ error: 'name is required' });
-  if (b.kind !== 'salary') return res.status(400).json({ error: 'kind must be salary, owner or opening' });
+  if (b.kind !== 'salary') return res.status(400).json({ error: 'kind must be salary, owner, opening, close or reopen' });
   if (amount > 10000000) return res.status(400).json({ error: 'That amount is too large' });
   if (MOCK) return res.json({ ok: true, mock: true });
   try {
@@ -102,13 +147,14 @@ module.exports = async function handler(req, res) {
       { row: 44, date: `${month}-29`, shop: 'Palladium', category: 'Salary', cashOut: 22000, bankOut: 0, notes: 'Sonu Salary' },
     ];
     const names = ['Pyone Cho', 'Sunil GTM', 'Kumar Giri', 'Sub Kumar', 'Bharati'];
-    return res.json({ ...advancesFor(rows, names, { 'Kumar Giri': 15000, 'Pyone Cho': 16000 }, [], month, '', { openings: [{ date: '2026-10-20', name: 'Kumar Giri', amount: 1000, note: 'earlier advance' }], today: localDate(Date.now()) }), staffNote: '', mock: true });
+    return res.json({ ...advancesFor(rows, names, { 'Kumar Giri': 15000, 'Pyone Cho': 16000 }, [], month, '', { openings: [{ date: '2026-10-20', name: 'Kumar Giri', amount: 1000, note: 'earlier advance' }], today: localDate(Date.now()) }), staffNote: '', mock: true,
+      closable: month >= CUTS_FROM && month <= localDate(Date.now()).slice(0, 7) ? month : '', lastClosed: '' });
   }
 
   try {
     const sheets = getSheetsClient();
     const soft = (p) => p.then((r) => r, (err) => ({ err }));
-    const [master, stock, salaries, deductions, owners, openings, leave, daysOff, taken] = await Promise.all([
+    const [master, stock, salaries, deductions, owners, openings, leave, daysOff, taken, closedRows] = await Promise.all([
       readMasterEntry(sheets),
       soft(sheets.spreadsheets.values.get({ spreadsheetId: STOCK_SHEET_ID, range: "'Staff'!A1:J60" })),
       soft(sheets.spreadsheets.values.get({ spreadsheetId: SHEET_ID, range: `'${SALARY_TAB}'!A2:B` })),
@@ -118,7 +164,9 @@ module.exports = async function handler(req, res) {
       soft(sheets.spreadsheets.values.get({ spreadsheetId: STOCK_SHEET_ID, range: "'Leave'!A1:K" })),
       soft(sheets.spreadsheets.values.get({ spreadsheetId: SHEET_ID, range: "'Commission Days Off'!A2:C" })),
       soft(sheets.spreadsheets.values.get({ spreadsheetId: SHEET_ID, range: `'${TAKEN_TAB}'!A2:D` })),
+      soft(sheets.spreadsheets.values.get({ spreadsheetId: SHEET_ID, range: `'${CLOSED_TAB}'!A2:E` })),
     ]);
+    const closed = closedRows.err ? {} : closedFromRows(closedRows.data.values || []);
     let names = [], staffNote = '';
     if (stock.err) {
       staffNote = 'Staff are read from the Staff tab of the Stock sheet, but the finance app can\'t open it ('
@@ -145,9 +193,12 @@ module.exports = async function handler(req, res) {
           owners: owners.err ? {} : ownersFromRows(owners.data.values || []),
           openings: openings.err ? [] : openingsFromRows(openings.data.values || []),
           taken: taken.err ? [] : takenFromRows(taken.data.values || []),
-          commissions, today: localDate(Date.now()),
+          commissions, today: localDate(Date.now()), closed,
         }),
       advancesFrom: ADVANCES_FROM,
+      // Oldest month that can be closed now, and the last closed one (can be opened again)
+      closable: (() => { let m = CUTS_FROM; while (closed[m]) m = nextMonth(m); return m <= localDate(Date.now()).slice(0, 7) ? m : ''; })(),
+      lastClosed: Object.keys(closed).sort().pop() || '',
       staffNote, mock: false,
     });
   } catch (err) {
