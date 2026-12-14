@@ -21,3 +21,4 @@ _apitest.mjs
 .vercel/
 *.json.key
 service-account*.json
+apps-script/Statement.gs
