@@ -1,9 +1,10 @@
 // GET  /api/timecards?from=YYYY-MM-DD&to=YYYY-MM-DD — saved clock in / out times for those days,
 //      plus each person's leave in the month of `to` (Stock sheet, Leave tab)
 // POST /api/timecards { from, to, cards: [{ employee, store, inAt, outAt }] }
-//      — the Loyverse Timecards export, read in the browser by finance/timecards.js. Every
-//        saved timecard from `from` to `to` is replaced by these, so uploading an overlapping
-//        week again (or one with timecards fixed in Back Office) never duplicates anything.
+//      — the Loyverse Timecards export, read in the browser by finance/timecards.js. The saved
+//        timecards of each day in the file are replaced by these, so uploading an overlapping
+//        week again (or one with timecards fixed in Back Office) never duplicates anything,
+//        and days not in the file are kept.
 // Loyverse's API has no timecards, so the owner exports them from Back Office and uploads.
 // GET  /api/timecards?cash=1&from=&to= — cash check per POS shift (starting, expected and
 //      counted cash), live from Loyverse (api/_cashshifts.js).
@@ -41,9 +42,13 @@ const hoursOf = (a, b) => {
   return Math.round(((m(b) - m(a)) / 60) * 100) / 100;
 };
 
-// Keeps the saved rows outside from..to and adds the new cards; header first, sorted by day
+// Replaces the saved rows of the days that are in the file and keeps every other day;
+// header first, sorted by day. Only the file's own days are replaced, not everything from
+// its first to its last day: one shift never clocked out (an old "Open" card) puts a weeks-old
+// day in the file, and replacing the whole span wiped the weeks in between (14 Dec 2026).
 function mergeRows(values, from, to, cards, uploaded) {
-  const keep = (values || []).slice(1).filter((r) => r[0] && (String(r[0]) < from || String(r[0]) > to));
+  const fileDays = new Set(cards.map((c) => businessDay(c.inAt || c.outAt)));
+  const keep = (values || []).slice(1).filter((r) => r[0] && !fileDays.has(String(r[0])));
   const add = cards.map((c) => [businessDay(c.inAt || c.outAt), c.employee, shopFor(c.store), c.inAt, c.outAt || '', hoursOf(c.inAt, c.outAt), c.store || '', uploaded]);
   const rows = keep.concat(add).sort((a, b) => (String(a[0]) + String(a[3] || a[4]) < String(b[0]) + String(b[3] || b[4]) ? -1 : 1));
   return [HEADERS].concat(rows);

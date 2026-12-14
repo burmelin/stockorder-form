@@ -2380,7 +2380,11 @@ async function uploadClockFile(file) {
     const data = await resp.json();
     if (!resp.ok) throw new Error(data.error || 'Server error');
     status.className = 'clock-status good';
-    status.textContent = `Saved ${data.saved} timecards, ${shortDate(parsed.from)} – ${shortDate(parsed.to)}.${parsed.noClockIn ? ` ${parsed.noClockIn} with clock-in "Missing": shown as Missing in the report.` : ''}${parsed.duplicates ? ` ${parsed.duplicates} double tap${parsed.duplicates > 1 ? 's' : ''} skipped (same person and clock-out twice).` : ''}`;
+    // a shift still "Open" from days before the file's last day: forgot to clock out
+    const stale = parsed.cards.filter((c) => c.outAt === 'Open' && Timecards.businessDay(c.inAt) < parsed.to)
+      .map((c) => `${c.employee} since ${shortDate(Timecards.businessDay(c.inAt))}`);
+    const staleNote = stale.length ? ` Still clocked in from an old day: ${stale.join(', ')}. Clock them out in Loyverse Back Office.` : '';
+    status.textContent = `Saved ${data.saved} timecards, ${shortDate(parsed.from)} – ${shortDate(parsed.to)}.${parsed.noClockIn ? ` ${parsed.noClockIn} with clock-in "Missing": shown as Missing in the report.` : ''}${parsed.duplicates ? ` ${parsed.duplicates} double tap${parsed.duplicates > 1 ? 's' : ''} skipped (same person and clock-out twice).` : ''}${staleNote}`;
     $('clockFrom').value = parsed.from; $('clockTo').value = parsed.to;
     document.querySelectorAll('#clockQuick .chip').forEach((c) => c.classList.remove('on'));
     await loadClock();

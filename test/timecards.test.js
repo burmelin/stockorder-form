@@ -68,6 +68,21 @@ test('uploading an overlapping week replaces those days instead of adding twice'
   assert.strictEqual(rows[1][5], 11.5);
 });
 
+test('an old shift never clocked out does not wipe the weeks before the new file', () => {
+  // saved: 1-7 Dec; new file: 8 Dec plus an 18 Nov card still "Open" (as on 14 Dec 2026)
+  const early = [{ employee: 'Sandeep', store: 'Burmelin', inAt: '2026-12-01 10:45', outAt: '2026-12-01 21:30' },
+    { employee: 'Kumar Giri', store: 'Burmelin', inAt: '2026-12-05 11:00', outAt: '2026-12-05 21:30' }];
+  let rows = mergeRows([], '2026-12-01', '2026-12-07', early, '2026-12-08');
+  const file = [{ employee: 'Kumar Giri', store: 'BICASSO 2 Terminal 21', inAt: '2026-11-18 10:46', outAt: 'Open' },
+    { employee: 'Sandeep', store: 'Burmelin', inAt: '2026-12-08 10:38', outAt: '2026-12-08 21:19' }];
+  rows = mergeRows(rows, '2026-11-18', '2026-12-08', file, '2026-12-14');
+  assert.deepStrictEqual(rows.slice(1).map((r) => r[0]), ['2026-11-18', '2026-12-01', '2026-12-05', '2026-12-08']);
+  // the late days table then counts the whole month
+  const cards = rows.slice(1).map((r) => ({ day: r[0], employee: r[1], shop: r[2], inAt: r[3], outAt: r[4] }));
+  const dec = T.lateDays(cards, '2026-12-14').months['2026-12'];
+  assert.deepStrictEqual(dec.map((p) => [p.employee, p.used]), [['Kumar Giri', 1], ['Sandeep', 2]]);
+});
+
 test('store names map to shops', () => {
   assert.strictEqual(shopFor('bicasso 1'), 'Bicasso 1');
   assert.strictEqual(shopFor('Bicasso Nana'), 'Nana');
