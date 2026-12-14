@@ -502,11 +502,30 @@ function planMovements(shifts, storeShop, dates, accounts, cardRefunds, existing
         const key = `${date}|${shop}`;
         const left = refundsLeft.get(key) || [];
         const i = account ? -1 : left.indexOf(cls.amount);
-        if (i >= 0) {
+        // Exchange (14 Dec 2026): items paid by card come back, the customer takes a cheaper
+        // item and gets the difference in cash. The card refund is bigger than the cash paid
+        // out, so no single refund matches; the day's card refunds still cover it.
+        const cover = account ? 0 : round2(left.reduce((a, b) => a + b, 0));
+        const byHand = existingRows.some((r) => !isImported(r) && r.date === date && r.shop === shop
+          && round2(r.cashOut) === cls.amount && round2(r.bankIn) === cls.amount);
+        if ((i >= 0 || cls.amount <= cover) && byHand) {
+          planned.push({ ...base, category: 'Adjustment', cashOut: cls.amount, bankIn: cls.amount, note: `${cls.note} · ${time}`, action: 'skip', reason: `refund ฿${cls.amount} already entered by hand` });
+        } else if (i >= 0) {
           left.splice(i, 1);
           // The refund was rung up as card/QR (so the sales import took it off the bank) but
           // was really paid from the drawer: move it back from bank to cash.
           planned.push({ ...base, category: 'Adjustment', cashOut: cls.amount, bankIn: cls.amount, note: `Refund paid from the drawer (rung up as card/QR) · ${time}` });
+        } else if (cls.amount <= cover) {
+          // Use up the day's card refunds by this amount, biggest first.
+          let rest = cls.amount;
+          left.sort((a, b) => b - a);
+          while (rest > 0 && left.length) {
+            const take = Math.min(rest, left[0]);
+            rest = round2(rest - take);
+            left[0] = round2(left[0] - take);
+            if (left[0] <= 0) left.shift();
+          }
+          planned.push({ ...base, category: 'Adjustment', cashOut: cls.amount, bankIn: cls.amount, note: `Exchange: cash back to customer (card refund rung up) · ${time}` });
         } else {
           planned.push({ ...base, category: 'Adjustment', cashOut: cls.amount, note: `${cls.note} · ${time}`, action: 'skip', reason: `refund ฿${cls.amount} paid from the drawer — check how it was refunded and enter it by hand` });
         }
