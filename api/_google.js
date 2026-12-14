@@ -181,13 +181,27 @@ async function askOwner(token) {
   return true;
 }
 
+// The Board login (/board/ page): the owner's partners, who may LOOK at the Office pages but
+// never change anything. Its token comes in the same x-owner-token header.
+async function isBoardRequest(req) {
+  return (await loginOfToken(req.headers['x-owner-token'])) === 'Board';
+}
+const BOARD_NO = 'View only: the Board login can look but not change anything.';
+
 // Gate for every finance request: only the owner, signed in through the staff app's admin
 // login (above). There is no PIN any more: a PIN had no limit on guesses. In sample mode (no
 // Google key, on a computer) the gate is open so the app can be tried out.
+// opts.boardMayRead: this route only reads on GET, so the Board login may GET it too
+// (req.boardView is then true). Every other request from the Board is refused.
 // (Still named checkPin so every route keeps the same one-line check.)
-async function checkPin(req, res) {
+async function checkPin(req, res, opts) {
   if (MOCK) return true;
   if (await isOwnerRequest(req)) return true;
+  if (await isBoardRequest(req)) {
+    if (opts && opts.boardMayRead && req.method === 'GET') { req.boardView = true; return true; }
+    res.status(403).json({ error: BOARD_NO, viewOnly: true });
+    return false;
+  }
   res.status(401).json({ error: 'Office login required', needOwner: true });
   return false;
 }
@@ -430,4 +444,4 @@ async function releaseImportLock(sheets, lock) {
 // Shown when a save would go past the bottom of Master Entry.
 const sheetFullError = (lastRow) => `Master Entry is full (row ${lastRow}). Add more rows at the bottom of the sheet, copying the last row's formulas.`;
 
-module.exports = { STOCK_SHEET_ID, readStockSheet, takeImportLock, releaseImportLock, IMPORT_LOCK_MS, askScript, loginOfToken, isOwnerRequest, OFFICE, DRAWER, checkDrawer, rowMismatch, verifyWritten, appendMasterRows, masterSheetId, logSync, lastSync, SHEET_ID, MOCK, MOCK_CUSTOMER_SHOPS, getSheetsClient, currentPin, checkPin, serialToDate, num, readMasterEntry, sheetFullError, customerShopMap, creditShopError };
+module.exports = { STOCK_SHEET_ID, readStockSheet, takeImportLock, releaseImportLock, IMPORT_LOCK_MS, askScript, loginOfToken, isOwnerRequest, isBoardRequest, OFFICE, DRAWER, checkDrawer, rowMismatch, verifyWritten, appendMasterRows, masterSheetId, logSync, lastSync, SHEET_ID, MOCK, MOCK_CUSTOMER_SHOPS, getSheetsClient, currentPin, checkPin, serialToDate, num, readMasterEntry, sheetFullError, customerShopMap, creditShopError };

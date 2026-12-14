@@ -3,7 +3,7 @@
 const { SHEET_ID, MOCK, getSheetsClient, checkPin, serialToDate, num } = require('./_google');
 
 module.exports = async function handler(req, res) {
-  if (!(await checkPin(req, res))) return;
+  if (!(await checkPin(req, res, { boardMayRead: true }))) return;
 
   if (MOCK) return res.json({ transactions: mockTx(), mock: true });
 

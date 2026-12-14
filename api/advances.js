@@ -132,7 +132,7 @@ async function save(req, res) {
 }
 
 module.exports = async function handler(req, res) {
-  if (!(await checkPin(req, res))) return;
+  if (!(await checkPin(req, res, { boardMayRead: true }))) return;
   if (req.method === 'POST') return save(req, res);
   const month = String((req.query || {}).month || localDate(Date.now()).slice(0, 7));
   if (!/^\d{4}-\d{2}$/.test(month)) return res.status(400).json({ error: 'month must be YYYY-MM' });

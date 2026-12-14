@@ -28,6 +28,22 @@ function isEmployee(p) { return !!EMPLOYEE_PASS && p === EMPLOYEE_PASS; }
 function isStorePass(store, p) { return !!RETAIL_PASSWORDS[store] && p === RETAIL_PASSWORDS[store]; }
 function isOwner(p) { return !!OWNER_PASS && p === OWNER_PASS; }
 
+// ─── BOARD LOGIN (look only) ─────────────────────────────────
+// The Board (the owner's partners) open stockorder-form.vercel.app/board/ and see the Office
+// money pages, but can't change anything. Its password is BOARD_PASS (set it from the Logins
+// tab, row "Board"). It must never be the same as another login's password: every check here
+// goes by the password, so a Board password equal to the Office one would open everything.
+// When it is the same as any other, the Board login simply doesn't work.
+var BOARD_PASS = PASSWORD_PROPS.BOARD_PASS || null;
+function otherPasswords() {
+  return [EMPLOYEE_PASS, OWNER_PASS, RETAIL_PASSWORDS['Bicasso 1'], RETAIL_PASSWORDS['Bicasso 2'], RETAIL_PASSWORDS['Bicasso Nana']]
+    .filter(function(x) { return !!x; });
+}
+function boardPass() { return BOARD_PASS && otherPasswords().indexOf(BOARD_PASS) === -1 ? BOARD_PASS : null; }
+function isBoard(p) { var bp = boardPass(); return !!bp && p === bp; }
+// The Office or the Board: may READ the Office pages (leave list, Needs you). Never for changes.
+function isOfficeViewer(b) { return !!b && (isOwner(b.auth) || (b.authStore === 'Board' && isBoard(b.auth))); }
+
 // ─── RESET A PASSWORD FROM THE SHEET ────────────────────────
 // Optional "Logins" tab: a "Login" column (Palladium, Bicasso 1, …) and a "Reset Password" column.
 // Type a new password in Reset Password, then log in with it: it becomes the real password
@@ -35,7 +51,8 @@ function isOwner(p) { return !!OWNER_PASS && p === OWNER_PASS; }
 // the old password are asked to log in again on their next request.
 var LOGINS_SHEET = 'Logins';
 var PASSWORD_PROP_OF = { 'Palladium': 'EMPLOYEE_PASS', 'Bicasso 1': 'PASS_BICASSO_1',
-                         'Bicasso 2': 'PASS_BICASSO_2', 'Bicasso Nana': 'PASS_BICASSO_NANA', 'Owner': 'OWNER_PASS' };
+                         'Bicasso 2': 'PASS_BICASSO_2', 'Bicasso Nana': 'PASS_BICASSO_NANA', 'Owner': 'OWNER_PASS',
+                         'Board': 'BOARD_PASS' };
 var RESET_MIN_LENGTH = 6;
 
 // null = no reset for this login and password; {ok:true} = applied; {error} = refused
@@ -54,12 +71,17 @@ function applyResetPassword(login, typed) {
     if (wanted.length < RESET_MIN_LENGTH) {
       return { error: 'The new password typed in the sheet needs at least ' + RESET_MIN_LENGTH + ' characters' };
     }
+    // The Board password can't be the same as another login's (see BOARD LOGIN)
+    if ((login === 'Board' && otherPasswords().indexOf(wanted) !== -1) || (login !== 'Board' && BOARD_PASS && wanted === BOARD_PASS)) {
+      return { error: 'This password is already used by another login. Type a different one in the Logins tab.' };
+    }
     var lock = LockService.getScriptLock();
     try { lock.waitLock(25000); } catch (e) { return { error: 'Server busy — please try again.' }; }
     try {
       PropertiesService.getScriptProperties().setProperty(PASSWORD_PROP_OF[login], wanted);
       if (login === 'Palladium') EMPLOYEE_PASS = wanted;
       else if (login === 'Owner') OWNER_PASS = wanted;
+      else if (login === 'Board') BOARD_PASS = wanted;
       else RETAIL_PASSWORDS[login] = wanted;
       sheet.getRange(r + 1, resetCol + 1).clearContent();
       SpreadsheetApp.flush();
@@ -137,10 +159,11 @@ function isLoggedIn(b) { return !!b && (isEmployee(b.auth) || isStorePass(b.auth
 // signs every phone using the old password out.
 var TOKEN_DAYS = 30;
 var DAY_MS = 24 * 60 * 60 * 1000;
-var LOGIN_ACTIONS = { verifyRetailStore: 1, getOrders: 1, verifyOwner: 1 };  // getOrders is Palladium's login
+var LOGIN_ACTIONS = { verifyRetailStore: 1, getOrders: 1, verifyOwner: 1, verifyBoard: 1 };  // getOrders is Palladium's login
 
 function passwordOf(login) {
-  return login === 'Palladium' ? EMPLOYEE_PASS : login === 'Owner' ? OWNER_PASS : (RETAIL_PASSWORDS[login] || null);
+  return login === 'Palladium' ? EMPLOYEE_PASS : login === 'Owner' ? OWNER_PASS : login === 'Board' ? boardPass()
+       : (RETAIL_PASSWORDS[login] || null);
 }
 var tokenSecret_ = null;
 function tokenSecret() {
@@ -186,7 +209,8 @@ function readToken(token) {
 // The login a successful login action was for
 var LOYVERSE_NOW = { sellRetailStock: 1, sellRetailStockBatch: 1, transferStock: 1, addRetailStockItem: 1, addRetailStockItems: 1 };
 function loginOfAction(action, body) {
-  return action === 'getOrders' ? 'Palladium' : action === 'verifyOwner' ? 'Owner' : (body && body.storeName);
+  return action === 'getOrders' ? 'Palladium' : action === 'verifyOwner' ? 'Owner' : action === 'verifyBoard' ? 'Board'
+       : (body && body.storeName);
 }
 
 // ─── LOCK A LOGIN AFTER TOO MANY WRONG PASSWORDS ─────────────
@@ -202,7 +226,9 @@ var PALLADIUM_PASS_ACTIONS = { sendInvoice: 1, deleteOrder: 1, editOrderItems: 1
 
 function loginLockKey(login)   { return 'loginfail:' + (SHARED_STOCK[login] ? SHARED_SHOP : login); }
 function loginLockTries(login) { return SHARED_STOCK[login] ? LOGIN_TRIES * 2 : LOGIN_TRIES; }
-function loginLockName(login)  { return SHARED_STOCK[login] ? SHARED_SHOP : login === 'Owner' ? 'the Office login' : login; }
+function loginLockName(login)  {
+  return SHARED_STOCK[login] ? SHARED_SHOP : login === 'Owner' ? 'the Office login' : login === 'Board' ? 'the Board login' : login;
+}
 
 // The password a request types for a login: { login, password, isLogin }, or null when it
 // carries none (a phone with a token sends no password). isLogin: a login screen, where the
@@ -214,6 +240,7 @@ function passwordTry(action, params, body) {
   }
   if (!body) return null;
   if (action === 'verifyOwner' && body.password != null) return { login: 'Owner', password: String(body.password), isLogin: true };
+  if (action === 'verifyBoard' && body.password != null) return { login: 'Board', password: String(body.password), isLogin: true };
   if (action === 'verifyRetailStore' && body.password != null && RETAIL_STORES.indexOf(body.storeName) !== -1) {
     return { login: body.storeName, password: String(body.password), isLogin: true };
   }
@@ -303,6 +330,7 @@ function handleApi(action, params, body) {
     case 'getStockHistory':      out = getStockHistory(body, body.store, body.productId); break;
     case 'getSalesReport':       out = getSalesReport(body, body.days); break;
     case 'verifyOwner':          out = verifyOwner(body.password); break;
+    case 'verifyBoard':          out = verifyBoard(body.password); break;
     // Which login a token is for (the finance server asks, e.g. for the Palladium cash drawer)
     case 'palladiumSell':        out = palladiumSell(body, body.items, body.saleId); break;
     case 'palladiumCounters':    out = palladiumCounters(body); break;
@@ -929,7 +957,7 @@ function needsTime(v) {
   return isFinite(t) ? t : 0;
 }
 function ownerNeedsYou(b, nowMs) {
-  if (!b || !isOwner(b.auth)) return { success: false, error: 'Owner login required.', needLogin: true };
+  if (!isOfficeViewer(b)) return { success: false, error: 'Owner login required.', needLogin: true };   // read only: Board too
   var now = nowMs || Date.now();
   var ss = SpreadsheetApp.getActiveSpreadsheet();
   var out = { success: true, deliveries: [], transfers: [], sales: [] };
@@ -1900,6 +1928,20 @@ function verifyOwner(password) {
   return { success: true };
 }
 
+// The Board's login (/board/ page): look only. Same rules as the Office login above.
+function verifyBoard(password) {
+  if (!isBoard(password)) {
+    var reset = applyResetPassword('Board', password);
+    if (reset && reset.error) return { success: false, error: reset.error, showError: true };
+    if (!reset) {
+      if (!BOARD_PASS) return { success: false, error: 'No Board password yet. The Office types one in the Logins tab, row "Board".', showError: true };
+      if (!boardPass()) return { success: false, error: 'The Board password is the same as another login. The Office must type a different one in the Logins tab.', showError: true };
+      return { success: false, error: 'Wrong password.' };
+    }
+  }
+  return { success: true };
+}
+
 // ─── LEAVE REQUESTS ───────────────────────────────────────────
 // Staff (on a logged-in shop phone) choose their name, enter their PIN, and request a day off or
 // sick leave. The owner approves or declines on the Leave screen. Staff and their rules live in
@@ -2289,8 +2331,8 @@ function leaveCancel(b, requestId) {
 }
 
 // Owner: every request from the last 60 days onwards, waiting ones first, with any coverage gap
-function ownerLeave(b) {
-  if (!isOwner(b.auth)) return { success: false, error: 'Owner only.' };
+function ownerLeave(b) {   // read only: the Board may see it too
+  if (!isOfficeViewer(b)) return { success: false, error: 'Owner only.' };
   var ss = SpreadsheetApp.getActiveSpreadsheet(), staff = readStaffRows(ss), leave = readLeave(ss);
   var from = addDaysKey(todayKey(), -60);
   var requests = withHalfTimes(groupLeave(leave.filter(function(l) { return l.date >= from; })), staff).map(function(r) {

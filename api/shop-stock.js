@@ -9,7 +9,7 @@
 // POST { transfer } (shop logins) moves pieces between Burmelin and Nana: see _transfer.js.
 // Token: LOYVERSE_STAFF_TOKEN (its own token, so it can be switched off alone), else LOYVERSE_TOKEN.
 const { lvGetAll, localDate, addDays, TIMEZONE } = require('./_loyverse');
-const { loginOfToken, isOwnerRequest } = require('./_google');
+const { loginOfToken, isOwnerRequest, isBoardRequest } = require('./_google');
 const { variantIndex, buildStock, salesLines, salesMoney, storeIds, tillShops, STORE_SHOP } = require('./_shopstock');
 
 const KEEP_MS = 2 * 60 * 1000;          // stock levels and sales
@@ -73,7 +73,7 @@ module.exports = async function handler(req, res) {
   }
   if (req.method !== 'GET') return res.status(405).json({ error: 'GET or POST only' });
   const login = await loginOfToken(req.headers['x-staff-token']);
-  if (!login && !(await isOwnerRequest(req))) {
+  if (!login && !(await isOwnerRequest(req)) && !(await isBoardRequest(req))) {   // Board: look only (GET)
     return res.status(401).json({ error: 'Please log out and log in again.', needLogin: true });
   }
   const key = String((req.query && req.query.store) || '').toLowerCase();

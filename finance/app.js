@@ -47,20 +47,47 @@ function neighbourAccount(shop) {
 
 // ---- Who may open Finance ----
 // Signed in to the staff app through its Owner login? Its token, kept by the
-// staff app on this same site, is the only way into Finance. Shop logins don't count.
-function ownerToken() {
+// staff app on this same site, is the way into Finance. Shop logins don't count.
+function officeToken() {
   try {
     const s = JSON.parse(localStorage.getItem('burmelin_session') || 'null');
     return s && s.isOwner && s.token ? String(s.token) : '';
   } catch (e) { return ''; }
 }
-// No owner login on this phone (or it ran out): show how to sign in, instead of the app.
+// The Board login (/board/ page, the owner's partners): the same pages, LOOK ONLY. Its token is
+// kept under its own name, so it never mixes with the staff app's logins on the same phone.
+// The server refuses every change from it anyway (api/_google.js checkPin); this only hides the
+// buttons. /finance/?view=board always opens the Board view, even on the owner's own phone.
+const BOARD_KEY = 'burmelin_board';
+function boardSession() {
+  try { const s = JSON.parse(localStorage.getItem(BOARD_KEY) || 'null'); return s && s.token ? s : null; } catch (e) { return null; }
+}
+const VIEW_ONLY = new URLSearchParams(location.search).get('view') === 'board' || (!officeToken() && !!boardSession());
+if (VIEW_ONLY) document.body.classList.add('view-only');
+// The app's home-screen file opens the staff login page; the Board's home-screen icon must open /board/
+if (VIEW_ONLY) document.querySelectorAll('link[rel="manifest"]').forEach((l) => l.remove());
+function sessionKey() { return VIEW_ONLY ? BOARD_KEY : 'burmelin_session'; }
+function readSession() { try { return JSON.parse(localStorage.getItem(sessionKey()) || 'null'); } catch (e) { return null; } }
+function ownerToken() {
+  if (!VIEW_ONLY) return officeToken();
+  const b = boardSession();
+  return b ? String(b.token) : '';
+}
+// No login on this phone (or it ran out): show how to sign in, instead of the app.
+// The Board goes back to its own password page.
 function showOwnerGate() {
+  if (VIEW_ONLY) {
+    localStorage.removeItem(BOARD_KEY);
+    location.replace('/board/');
+    return;
+  }
   $('ownerGate').hidden = false;
   $('shell').hidden = true;
 }
+const VIEW_ONLY_MSG = 'View only: the Board login can look but not change anything.';
 async function api(path, opts = {}) {
   opts.headers = Object.assign({ 'Content-Type': 'application/json' }, opts.headers);
+  if (VIEW_ONLY && String(opts.method || 'GET').toUpperCase() !== 'GET') throw new Error(VIEW_ONLY_MSG);
   const owner = ownerToken();
   if (owner) opts.headers['x-owner-token'] = owner;
   const resp = await fetch(path, opts);
@@ -70,6 +97,14 @@ async function api(path, opts = {}) {
   }
   return resp;
 }
+// Board view: stop every tap, typing or upload that would change something, before the
+// screen's own code sees it (the buttons are hidden too; this catches anything left over).
+if (VIEW_ONLY) {
+  const CHANGE = '[data-edit], [data-step], .comm-off, .adv-salary, .adv-owner, #detailList [data-row], #payClose, #advForm, #clockFile';
+  ['click', 'input', 'change', 'submit'].forEach((type) => document.addEventListener(type, (e) => {
+    if (e.target && e.target.closest && e.target.closest(CHANGE)) { e.preventDefault(); e.stopImmediatePropagation(); }
+  }, true));
+}
 
 // The owner login lasts 30 days from when it was last renewed, and the staff app renews it
 // when it's used. Someone who only opens Finance would be signed out after 30 days, so Finance
@@ -77,15 +112,15 @@ async function api(path, opts = {}) {
 const OFFICE_API = 'https://script.google.com/macros/s/AKfycby-5YfvPpePbg1ni36sL5AI-DelH_I5qHgm1mkmAKqBSsopJPn-YWi24kXDMPMFkD-v/exec';
 async function renewOwnerToken() {
   try {
-    const s = JSON.parse(localStorage.getItem('burmelin_session') || 'null');
-    if (!s || !s.isOwner || !s.token) return;
+    const s = readSession();
+    if (!s || !s.token || (!VIEW_ONLY && !s.isOwner)) return;
     const issued = JSON.parse(atob(String(s.token).split('.')[1].replace(/-/g, '+').replace(/_/g, '/'))).t;
     if (!(Date.now() - issued > 86400000)) return;
-    const resp = await fetch(OFFICE_API, { method: 'POST', body: JSON.stringify({ action: 'verifyOwner', token: s.token }) });
+    const resp = await fetch(OFFICE_API, { method: 'POST', body: JSON.stringify({ action: VIEW_ONLY ? 'verifyBoard' : 'verifyOwner', token: s.token }) });
     const data = await resp.json();
     if (data && data._token) {
       s.token = data._token;
-      localStorage.setItem('burmelin_session', JSON.stringify(s));
+      localStorage.setItem(sessionKey(), JSON.stringify(s));
     }
   } catch (e) { /* offline or an old token: the next request says if a login is needed */ }
 }
@@ -177,10 +212,18 @@ document.querySelectorAll('[data-back]').forEach((b) => b.addEventListener('clic
 $('addEntryBtn').addEventListener('click', () => { dropEdit(); openAdd('record'); });
 $('gearBtn').addEventListener('click', () => { dropEdit(); showPage('settings'); });
 $('logoutBtn').addEventListener('click', () => {
-  if (!confirm('Log out of Office on this phone? You will need the Office password again.')) return;
-  localStorage.removeItem('burmelin_session');
-  location.href = '/';
+  const who = VIEW_ONLY ? 'Board' : 'Office';
+  if (!confirm(`Log out of ${who} on this phone? You will need the ${who} password again.`)) return;
+  localStorage.removeItem(sessionKey());
+  location.href = VIEW_ONLY ? '/board/' : '/';
 });
+if (VIEW_ONLY) {
+  $('topTag').textContent = 'Board';
+  $('logoutBtn').textContent = 'Log out of Board';
+  $('logoutHint').textContent = 'Only if someone else will use this phone. You will need the Board password again.';
+  $('viewBanner').hidden = false;
+  document.title = 'Board · Burmelin';
+}
 document.querySelectorAll('.seg [data-sub]').forEach((b) => {
   b.addEventListener('click', () => { dropEdit(); openAdd(b.dataset.sub); });
 });
@@ -376,7 +419,7 @@ async function refreshAll() {
   const btn = $('refreshBtn');
   btn.disabled = true; btn.classList.add('spinning');
   try {
-    if (LOYVERSE_ON !== false) {
+    if (LOYVERSE_ON !== false && !VIEW_ONLY) {   // the Board only reloads; the import is a change
       try {
         const resp = await api('/api/loyverse-sync', { method: 'POST', body: JSON.stringify({ days: 2 }) });
         const data = await resp.json();
@@ -1109,7 +1152,7 @@ $('deleteBtn').addEventListener('click', async () => {
 
 $('detailList').addEventListener('click', (e) => {
   const el = e.target.closest('[data-row]');
-  if (!el || !TX) return;
+  if (!el || !TX || VIEW_ONLY) return;
   const row = parseInt(el.dataset.row, 10);
   const tx = TX.find((t) => t.row === row);
   if (tx) startEdit(tx);
@@ -2465,11 +2508,11 @@ async function loadLeave(force) {
   if (leaveLoading && !force) return leaveLoading;
   leaveLoading = (async () => {
     try {
-      const s = JSON.parse(localStorage.getItem('burmelin_session') || 'null');
+      const s = readSession();
       if (!s || !s.token) throw new Error('no login');
       const resp = await fetch(OFFICE_API, { method: 'POST', body: JSON.stringify({ action: 'ownerLeave', token: s.token }) });
       const r = await resp.json();
-      if (r && r._token) { s.token = r._token; localStorage.setItem('burmelin_session', JSON.stringify(s)); }
+      if (r && r._token) { s.token = r._token; localStorage.setItem(sessionKey(), JSON.stringify(s)); }
       if (!r || !r.success) throw new Error((r && r.error) || 'Could not load');
       LEAVE = r;
     } catch (e) {
@@ -2495,7 +2538,7 @@ function renderLeave() {
   // Today: waiting + off today, one tap to People
   $('todayLeaveList').innerHTML = `
     <li><div class="row tappable" data-go-people>
-      <span class="name">Leave waiting for you</span>
+      <span class="name">${VIEW_ONLY ? 'Leave waiting for the Office' : 'Leave waiting for you'}</span>
       <span class="amount ${pending.length ? 'warn' : ''}">${pending.length || 'none'}<span class="chevron">›</span></span>
     </div></li>
     <li><div class="row tappable" data-go-people>
@@ -2505,7 +2548,7 @@ function renderLeave() {
   document.querySelectorAll('[data-go-people]').forEach((el) => el.addEventListener('click', () => openTab('staff')));
   // People: who is waiting, then the next 7 days
   $('leaveCount').textContent = pending.length ? `${pending.length} waiting` : '';
-  let h = '<span class="label comm-list-label">Waiting for you</span>';
+  let h = `<span class="label comm-list-label">${VIEW_ONLY ? 'Waiting for the Office' : 'Waiting for you'}</span>`;
   h += pending.length ? '<ul class="rows">' + pending.map((q) => `
       <li><div class="row"><span class="name">${esc(q.name)}<span class="sub">${LEAVE_KIND[q.type] || esc(q.type)} · ${q.dates.map(leaveDay).join(', ')}${q.reason ? ' · “' + esc(q.reason) + '”' : ''}</span></span></div></li>`).join('') + '</ul>'
     : '<p class="rule-hint">Nothing waiting.</p>';
