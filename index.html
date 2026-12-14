@@ -926,7 +926,7 @@ tbody tr:last-child td{border-bottom:none}
       <div><span class="app-store-label">Staff &amp; Leave</span><span class="app-store-tag" id="owner-count"></span></div>
     </div>
     <div style="display:flex;gap:6px;align-items:center">
-      <a class="btn-logout" href="/finance/" style="text-decoration:none">Finance</a>
+      <a class="btn-logout" href="/finance/" style="text-decoration:none">&#8249; Office</a>
       <button class="btn-logout" onclick="appLogout()">Logout</button>
     </div>
   </div>
@@ -3504,7 +3504,10 @@ function showOwner() {
   document.getElementById('screen-app').classList.remove('active');
   document.getElementById('screen-owner').classList.add('active');
   document.title = 'Burmelin Staff & Leave';
-  if (location.hash !== '#staff') history.replaceState(null, '', '/#staff');
+  // The Office app links straight to a part: /#staff (leave), /#staff-list, /#staff-stock
+  var part = { '#staff-list': 'staff', '#staff-stock': 'stock' }[location.hash];
+  if (part) OWNER_TAB = part;
+  if (!/^#staff/.test(location.hash)) history.replaceState(null, '', '/#staff');
   ownerLoad();
 }
 function ownerLoad() {
@@ -3846,7 +3849,7 @@ function ownerDecide(id, decision, btn) {
     if (!s || !s.name || !(s.token || s.pass)) return;
     SESSION_STORE = s;
     // Owner: Finance is home. Staff & Leave opens only when asked for (/#staff, from Finance).
-    if (s.isOwner) { if (location.hash === '#staff') showOwner(); else location.replace('/finance/'); }
+    if (s.isOwner) { if (/^#staff/.test(location.hash)) showOwner(); else location.replace('/finance/'); }
     else showApp();
   } catch(e) {}
 })();
