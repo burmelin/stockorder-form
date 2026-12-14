@@ -43,7 +43,7 @@ async function needsYou(req, res) {
 const overdueDays = (shop) => (shop && shop !== 'Palladium' ? 7 : 30);
 
 module.exports = async function handler(req, res) {
-  if (!(await checkPin(req, res))) return;
+  if (!(await checkPin(req, res, { boardMayRead: true }))) return;
 
   if (req.query && req.query.needs) return needsYou(req, res);
   if (MOCK) return res.json(mockData());

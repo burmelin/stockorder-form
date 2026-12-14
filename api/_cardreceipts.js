@@ -23,7 +23,7 @@ function mockLines(from, to) {
 }
 
 module.exports = async function handler(req, res) {
-  if (!(await checkPin(req, res))) return;
+  if (!(await checkPin(req, res, { boardMayRead: true }))) return;
   if (req.method !== 'GET') return res.status(405).json({ error: 'GET only' });
 
   const today = localDate(Date.now());

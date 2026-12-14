@@ -150,7 +150,7 @@ function mockCards(from, to) {
 }
 
 module.exports = async function handler(req, res) {
-  if (!(await checkPin(req, res))) return;
+  if (!(await checkPin(req, res, { boardMayRead: true }))) return;
   if (req.method === 'POST') return save(req, res);
   if (req.method !== 'GET') return res.status(405).json({ error: 'GET or POST only' });
   const q = req.query || {};

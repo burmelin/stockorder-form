@@ -1,0 +1,85 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Burmelin Board">
+<meta name="theme-color" content="#003D7A">
+<meta name="robots" content="noindex">
+<title>Board · Burmelin</title>
+<link rel="icon" href="/icons/favicon-32.png">
+<link rel="apple-touch-icon" href="/icons/apple-touch-icon.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wght@400;500;600;700&family=Caladea:wght@700&display=swap">
+<!-- The Board's own page: one password, then the Office pages to LOOK at (nothing can be
+     changed: see finance/app.js VIEW_ONLY and api/_google.js checkPin). No shop logins here. -->
+<style>
+  :root { --deep: #003D7A; --blue: #0054A5; --brass: #C9A96E; --linen: #F7F5F1; --ink: #111118; --stone: #6D6A65;
+          --line: #E4DFD6; --bad: #A34700; --bad-bg: #FBEBDC; }
+  * { box-sizing: border-box; }
+  body { margin: 0; min-height: 100vh; background: var(--linen); color: var(--ink); font-family: 'Archivo', system-ui, sans-serif; }
+  header { background: var(--deep); color: #fff; border-bottom: 3px solid var(--brass);
+           padding: calc(14px + env(safe-area-inset-top)) 18px 14px; display: flex; align-items: center; gap: 10px; }
+  header h1 { margin: 0; font-family: Cambria, 'Caladea', Georgia, serif; font-size: 1.25rem; }
+  header span { border: 1px dashed rgba(201,169,110,.8); color: var(--brass); font-size: .65rem; font-weight: 700;
+                letter-spacing: .08em; text-transform: uppercase; padding: 2px 6px; border-radius: 4px; }
+  main { max-width: 420px; margin: 0 auto; padding: 28px 16px; }
+  .card { background: #fff; border: 1px solid var(--line); border-radius: 10px; padding: 22px 18px; }
+  h2 { font-family: Cambria, 'Caladea', Georgia, serif; font-size: 1.35rem; margin: 0 0 6px; }
+  p { color: var(--stone); font-size: 15px; line-height: 1.45; margin: 0 0 18px; }
+  label { display: block; font-size: 13px; font-weight: 600; margin-bottom: 6px; }
+  input { width: 100%; font: inherit; font-size: 17px; padding: 12px; border: 1px solid var(--line); border-radius: 8px; background: #FAF8F5; }
+  input:focus { outline: 2px solid var(--blue); border-color: var(--blue); }
+  button { width: 100%; margin-top: 14px; font: inherit; font-size: 16px; font-weight: 600; color: #fff; background: var(--blue);
+           border: 0; border-radius: 8px; padding: 13px; cursor: pointer; }
+  button:disabled { opacity: .6; }
+  .err { margin: 12px 0 0; padding: 10px 12px; border-radius: 8px; background: var(--bad-bg); color: var(--bad); font-size: 14px; }
+  .note { margin-top: 18px; font-size: 13px; text-align: center; }
+</style>
+</head>
+<body>
+<header><h1>Burmelin</h1><span>Board</span></header>
+<main>
+  <form class="card" id="form" autocomplete="on">
+    <h2>Board login</h2>
+    <p>Type the Board password once. This phone then stays logged in. You can see the money, sales, stock and staff pages, but nothing can be changed.</p>
+    <label for="pw">Password</label>
+    <input type="password" id="pw" autocomplete="current-password" required>
+    <button type="submit" id="go">Open</button>
+    <div class="err" id="err" hidden></div>
+  </form>
+  <p class="note">Tip: bookmark this page or add it to your home screen.</p>
+</main>
+<script>
+  // The staff app's server (also in /index.html and finance/app.js). It checks the password,
+  // locks the login for 10 minutes after 5 wrong tries, and hands back a 30-day sign-in token.
+  var API = 'https://script.google.com/macros/s/AKfycby-5YfvPpePbg1ni36sL5AI-DelH_I5qHgm1mkmAKqBSsopJPn-YWi24kXDMPMFkD-v/exec';
+  var KEY = 'burmelin_board';
+  var OPEN = '/finance/?view=board';
+  try { var s = JSON.parse(localStorage.getItem(KEY) || 'null'); if (s && s.token) location.replace(OPEN); } catch (e) { /* log in */ }
+
+  var form = document.getElementById('form'), btn = document.getElementById('go'), err = document.getElementById('err');
+  form.addEventListener('submit', function (e) {
+    e.preventDefault();
+    var pw = document.getElementById('pw').value;
+    if (!pw) return;
+    btn.disabled = true; btn.textContent = 'Checking…'; err.hidden = true;
+    fetch(API, { method: 'POST', body: JSON.stringify({ action: 'verifyBoard', password: pw }) })
+      .then(function (r) { return r.json(); })
+      .then(function (d) {
+        if (d && d.success && d._token) {
+          localStorage.setItem(KEY, JSON.stringify({ token: d._token }));
+          location.replace(OPEN);
+          return;
+        }
+        err.textContent = (d && d.error) || 'Wrong password.';
+        err.hidden = false;
+      })
+      .catch(function () { err.textContent = 'Could not reach the server. Check the internet and try again.'; err.hidden = false; })
+      .then(function () { btn.disabled = false; btn.textContent = 'Open'; });
+  });
+</script>
+</body>
+</html>

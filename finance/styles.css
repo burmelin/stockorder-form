@@ -582,3 +582,15 @@ a.save-btn, a.ghost-btn { display: block; text-align: center; text-decoration: n
 .amount.warn { color: var(--warn); }
 .stock-note { margin: 4px 4px 0; }
 #peopleLeave .rows { margin-bottom: 6px; }
+
+/* ---------- Board login (/board/): look only, nothing to change ---------- */
+.view-only [data-edit], .view-only .stepper button, .view-only .adv-who select, .view-only .adv-owner { display: none !important; }
+.view-only .stepper .comm-off, .view-only .comm-off, .view-only .row .adv-salary, .view-only .adv-salary {
+  pointer-events: none; background: transparent !important; border-color: transparent !important; box-shadow: none !important; color: var(--ink); -moz-appearance: textfield;
+}
+.view-only .comm-off::-webkit-inner-spin-button, .view-only .adv-salary::-webkit-inner-spin-button { -webkit-appearance: none; }
+.view-only #detailList .row { cursor: default; }
+.view-banner {
+  margin: 0 0 12px; padding: 8px 12px; text-align: center; font-size: var(--fs-m);
+  background: var(--good-bg); color: var(--good); border-radius: var(--r-ctl);
+}
