@@ -14,10 +14,10 @@ const HINTS = {
   'Commission': 'Staff performance bonuses.',
   'Rent': 'Shop, warehouse or office rent.',
   'Gov Tax': 'Government taxes and fees.',
-  'Home Expenses': 'House costs: groceries, gas, cleaning… Easiest from Home → Home expense (type + amount). One line a day on the statement.',
+  'Home Expenses': 'House costs: groceries, gas, cleaning… Easiest from Money → Home expense (type + amount). One line a day on the statement.',
   'Other Expense': 'Small daily costs — tea, water, ice…',
   'Electricity': 'Office / house electricity. One entry a month. Shop = Office.',
-  'Drawer Float': 'Cash given from Office to the Palladium drawer. Easiest from Home → Give cash to Palladium.',
+  'Drawer Float': 'Cash given from Office to the Palladium drawer. Easiest from Money → Give cash to Palladium.',
   'Card Fee': 'The bank’s fee on card sales. The Loyverse import adds it for Bicasso every day (an estimate); change it here only if you know the real fee.',
   'Collection (to Palladium)': 'You physically take cash FROM this shop’s drawer to Office (home). Shop = the shop you collected from. The dashboard adds it to Office Cash automatically.',
   'Cash to Bank Deposit': 'Depositing drawer cash into the bank: fill BOTH Cash Out and Bank In with the same amount.',
@@ -121,14 +121,30 @@ function confirmBigExpenses(rows) {
   return confirm(`${lines.join('\n')}\n\nThis is a big amount. Is it right? Check for an extra or missing 0.\n\nOK = save, Cancel = go back and fix it.`);
 }
 
-// ---- tabs: Home · Add (day sheet / one-off entry) · Staff · Reports ----
-const PAGES = ['dashboard', 'daily', 'record', 'detail', 'commission', 'statement'];
+// ---- tabs: Today · Money · Stock · People · Reports, and the gear (rare settings) ----
+// Money holds the drawers, bank, credit customers and "+ Add an entry" (the one-off form).
+const PAGES = ['dashboard', 'money', 'stock', 'settings', 'daily', 'record', 'detail', 'commission', 'statement'];
+const TAB_TITLE = { dashboard: 'Today', money: 'Money', stock: 'Stock', staff: 'People', statement: 'Reports' };
+let currentTab = 'dashboard';
 function showPage(id) {
   PAGES.forEach((p) => { $('page-' + p).hidden = p !== id; });
   $('page-' + id).scrollTop = 0;
+  if (id === 'settings') $('pageTitle').textContent = 'Settings';
 }
 function setTab(name) {
+  currentTab = name;
   document.querySelectorAll('.tab').forEach((b) => b.classList.toggle('active', b.dataset.page === name));
+  $('pageTitle').textContent = TAB_TITLE[name] || 'Office';
+}
+// Opens a tab's own page (also used by "Back" from a detail page or the gear page)
+function openTab(page) {
+  dropEdit();
+  setTab(page);
+  if (page === 'dashboard') showPage('dashboard');
+  if (page === 'money') showPage('money');
+  if (page === 'stock') { showPage('stock'); loadShops(); }
+  if (page === 'staff') { openCommission(COMM ? COMM.month : thisMonth()); loadLeave(); }
+  if (page === 'statement') { showPage('statement'); openStatement(); }
 }
 // Leaving the one-off form while editing drops the edit
 function dropEdit() {
@@ -154,15 +170,16 @@ function openAdd(sub) {
   if (sub === 'daily') refreshSavedDots();
 }
 document.querySelectorAll('.tab').forEach((btn) => {
-  btn.addEventListener('click', () => {
-    dropEdit();
-    const page = btn.dataset.page;
-    setTab(page);
-    if (page === 'dashboard') showPage('dashboard');
-    if (page === 'add') openAdd(addSub);
-    if (page === 'staff') openCommission(COMM ? COMM.month : thisMonth());
-    if (page === 'statement') { showPage('statement'); openStatement(); }
-  });
+  btn.addEventListener('click', () => openTab(btn.dataset.page));
+});
+document.querySelectorAll('[data-go]').forEach((b) => b.addEventListener('click', () => openTab(b.dataset.go)));
+document.querySelectorAll('[data-back]').forEach((b) => b.addEventListener('click', () => openTab(currentTab)));
+$('addEntryBtn').addEventListener('click', () => { dropEdit(); openAdd('record'); });
+$('gearBtn').addEventListener('click', () => { dropEdit(); showPage('settings'); });
+$('logoutBtn').addEventListener('click', () => {
+  if (!confirm('Log out of Office on this phone? You will need the Office password again.')) return;
+  localStorage.removeItem('burmelin_session');
+  location.href = '/';
 });
 document.querySelectorAll('.seg [data-sub]').forEach((b) => {
   b.addEventListener('click', () => { dropEdit(); openAdd(b.dataset.sub); });
@@ -190,6 +207,9 @@ async function loadDashboard() {
     renderDashboard(d);
     renderSyncStatus(d);
     loadNeeds();
+    if (!LEAVE || refreshing) loadLeave(true);
+    loadShops(refreshing);
+    refreshing = false;
     populateForm();
     initBankCard();
     refreshSavedDots();
@@ -287,7 +307,7 @@ function renderSyncStatus(d) {
   const stale = !(hours < 36);
   const at = when.toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
   let text = `Last Loyverse import: ${at} · `;
-  if (!s.ok) text += `FAILED: ${s.message} · tap Check Loyverse on Home to retry`;
+  if (!s.ok) text += `FAILED: ${s.message} · tap ⚙ Settings → Check Loyverse to retry`;
   else text += `OK${s.added || s.updated ? ` (${s.added} added, ${s.updated} updated)` : ''}${s.message && s.message !== 'nothing new' ? ` · ${s.message}` : ''}`;
   if (s.ok && stale) text += ' · no import for over a day: check it ran';
   el.className = 'sync-status' + (!s.ok || stale ? ' bad' : '');
@@ -349,6 +369,7 @@ function esc(s) { const el = document.createElement('span'); el.textContent = s;
 // so the morning run just tops up today's rows with the final numbers.
 let LOYVERSE_ON = null;   // unknown until the first dashboard load
 let pulling = false;
+let refreshing = false;   // Refresh also reloads leave and asks Loyverse again for shop stock
 async function refreshAll() {
   if (pulling) return;   // a second tap while saving could add the same rows twice
   pulling = true;
@@ -361,7 +382,7 @@ async function refreshAll() {
         const data = await resp.json();
         if (resp.ok) {
           const check = data.results.filter((p) => p.action === 'skip' && !p.kept).length + data.warnings.length;
-          if (check) showToast(`Loyverse: ${check} thing${check === 1 ? '' : 's'} to check, see Check Loyverse on Home`, 'error');
+          if (check) showToast(`Loyverse: ${check} thing${check === 1 ? '' : 's'} to check, see ⚙ Settings → Check Loyverse`, 'error');
           else showToast('Up to date with Loyverse ✓', 'success');
         } else if (resp.status === 409 && data.busy) {
           showToast(data.error, 'error');
@@ -373,6 +394,7 @@ async function refreshAll() {
       }
     }
     TX = null;
+    refreshing = true;
     await loadDashboard();
   } finally {
     pulling = false;
@@ -791,7 +813,7 @@ $('detailPeriod').addEventListener('change', () => {
 $('fromDate').addEventListener('change', renderDetail);
 $('toDate').addEventListener('change', renderDetail);
 
-$('backBtn').addEventListener('click', () => showPage('dashboard'));
+$('backBtn').addEventListener('click', () => openTab(currentTab));
 $('shareBtn').addEventListener('click', () => {
   if (!currentDetail || currentDetail.kind !== 'customer') return;
   buildStatement();
@@ -1007,7 +1029,7 @@ function startEdit(tx) {
   editingRow = tx.row;
   editingTx = tx;
   $('deleteBtn').hidden = false;
-  setTab('add');
+  setTab('money');
   addSub = 'record';
   showPage('record');
 
@@ -1057,7 +1079,6 @@ function cancelEdit() {
   $('rowShop').hidden = false;
 
   if (currentDetail) {
-    setTab('dashboard');
     openDetail(currentDetail.kind, currentDetail.name);
   }
 }
@@ -2425,8 +2446,154 @@ function shareStatement() {
 }
 $('stShareBtn').addEventListener('click', shareStatement);
 
-// Signed in through the staff app's admin login: a way back to it
-$('officeLink').hidden = !ownerToken();
+
+// ---- Leave (Today + People): read from the staff app's server with the Office login ----
+// Approving, writing leave and the staff list stay on the staff app's Staff & Leave screen
+// (/#staff, /#staff-list); here the owner only sees who is waiting and who is off.
+const LEAVE_KIND = { dayoff: 'day off', sick: 'sick' };
+let LEAVE = null, leaveLoading = null;
+function bkkToday() { return new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Bangkok' }); }
+function leaveDay(iso) {
+  const d = new Date(iso + 'T00:00:00');
+  return d.toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' });
+}
+function leaveWho(q) {
+  const extra = [q.type === 'sick' ? 'sick' : '', q.half ? (q.half === 'first' ? 'first half' : 'second half') : ''].filter(Boolean).join(', ');
+  return esc(q.name) + (extra ? ` <span class="sub-inline">(${extra})</span>` : '');
+}
+async function loadLeave(force) {
+  if (leaveLoading && !force) return leaveLoading;
+  leaveLoading = (async () => {
+    try {
+      const s = JSON.parse(localStorage.getItem('burmelin_session') || 'null');
+      if (!s || !s.token) throw new Error('no login');
+      const resp = await fetch(OFFICE_API, { method: 'POST', body: JSON.stringify({ action: 'ownerLeave', token: s.token }) });
+      const r = await resp.json();
+      if (r && r._token) { s.token = r._token; localStorage.setItem('burmelin_session', JSON.stringify(s)); }
+      if (!r || !r.success) throw new Error((r && r.error) || 'Could not load');
+      LEAVE = r;
+    } catch (e) {
+      if (!LEAVE) LEAVE = { error: true };
+    }
+    renderLeave();
+    leaveLoading = null;
+  })();
+  return leaveLoading;
+}
+function renderLeave() {
+  const r = LEAVE;
+  if (!r || r.error) {
+    $('todayLeaveList').innerHTML = '<li><div class="row"><span class="name sub">Could not load leave. Tap Refresh.</span></div></li>';
+    $('leaveBody').innerHTML = '<p class="rule-hint">Could not load leave. Tap Refresh at the top.</p>';
+    return;
+  }
+  const today = r.today;
+  const pending = r.requests.filter((q) => q.status === 'Pending');
+  const approved = r.requests.filter((q) => q.status === 'Approved');
+  const offOn = (day) => approved.filter((q) => q.dates.includes(day));
+  const offToday = offOn(today);
+  // Today: waiting + off today, one tap to People
+  $('todayLeaveList').innerHTML = `
+    <li><div class="row tappable" data-go-people>
+      <span class="name">Leave waiting for you</span>
+      <span class="amount ${pending.length ? 'warn' : ''}">${pending.length || 'none'}<span class="chevron">›</span></span>
+    </div></li>
+    <li><div class="row tappable" data-go-people>
+      <span class="name">Off today<span class="sub">${offToday.length ? offToday.map(leaveWho).join(', ') : 'everyone is in'}</span></span>
+      <span class="amount">${offToday.length || ''}<span class="chevron">›</span></span>
+    </div></li>`;
+  document.querySelectorAll('[data-go-people]').forEach((el) => el.addEventListener('click', () => openTab('staff')));
+  // People: who is waiting, then the next 7 days
+  $('leaveCount').textContent = pending.length ? `${pending.length} waiting` : '';
+  let h = '<span class="label comm-list-label">Waiting for you</span>';
+  h += pending.length ? '<ul class="rows">' + pending.map((q) => `
+      <li><div class="row"><span class="name">${esc(q.name)}<span class="sub">${LEAVE_KIND[q.type] || esc(q.type)} · ${q.dates.map(leaveDay).join(', ')}${q.reason ? ' · “' + esc(q.reason) + '”' : ''}</span></span></div></li>`).join('') + '</ul>'
+    : '<p class="rule-hint">Nothing waiting.</p>';
+  h += '<span class="label comm-list-label">Who is off, next 7 days</span><ul class="rows">';
+  let any = false;
+  for (let i = 0; i < 7; i++) {
+    const d = new Date(today + 'T00:00:00'); d.setDate(d.getDate() + i);
+    const day = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+    const off = offOn(day);
+    if (!off.length) continue;
+    any = true;
+    h += `<li><div class="row"><span class="name">${i === 0 ? 'Today' : i === 1 ? 'Tomorrow' : leaveDay(day)}<span class="sub">${off.map(leaveWho).join(', ')}</span></span></div></li>`;
+  }
+  h += '</ul>';
+  if (!any) h += '<p class="rule-hint">Nobody is off in the next 7 days.</p>';
+  $('leaveBody').innerHTML = h;
+}
+
+// ---- Shops from Loyverse (Today's sales + the Stock tab) ----
+// The same live read the staff app uses (/api/shop-stock, kept 2 minutes on the server).
+const SHOP_STORES = [{ key: 'burmelin', name: 'Burmelin', shops: ['Bicasso 1', 'Bicasso 2'] }, { key: 'nana', name: 'Nana', shops: ['Bicasso Nana'] }];
+const SHOP_LABEL = { 'Bicasso 1': 'Burmelin · POS 1', 'Bicasso 2': 'Burmelin · POS 2', 'Bicasso Nana': 'Nana' };
+let SHOPS = null, shopsLoading = null;
+async function loadShops(fresh) {
+  if (shopsLoading) return shopsLoading;
+  if (SHOPS && !fresh) { renderShops(); return null; }
+  shopsLoading = (async () => {
+    const out = {};
+    await Promise.all(SHOP_STORES.map(async (st) => {
+      try {
+        const resp = await api(`/api/shop-stock?store=${st.key}${fresh ? '&fresh=1' : ''}`);
+        const d = await resp.json();
+        out[st.key] = resp.ok || d.stale ? d : { error: d.error || 'Could not read Loyverse' };
+      } catch (e) { out[st.key] = { error: 'Could not reach Loyverse' }; }
+    }));
+    SHOPS = out;
+    renderShops();
+    shopsLoading = null;
+  })();
+  return shopsLoading;
+}
+function stockPieces(d) {
+  let n = 0;
+  Object.values(d.sized || {}).forEach((cols) => Object.values(cols).forEach((sz) => Object.values(sz).forEach((q) => { if (q > 0) n += q; })));
+  (d.totals || []).forEach((l) => { if (l.qty > 0) n += l.qty; });
+  return n;
+}
+function renderShops() {
+  const today = bkkToday();
+  // Today: sales per POS
+  const rows = [];
+  let total = 0, failed = false;
+  SHOP_STORES.forEach((st) => {
+    const d = SHOPS[st.key];
+    if (!d || d.error && !d.money) { failed = true; return; }
+    st.shops.forEach((shop) => {
+      const m = (d.money || []).filter((x) => x.day === today && x.shop === shop);
+      const amt = m.reduce((a, x) => a + (Number(x.total) || 0), 0);
+      const pcs = (d.sales || []).filter((x) => x.day === today && x.shop === shop).reduce((a, x) => a + x.qty, 0);
+      total += amt;
+      rows.push(`<li><div class="row"><span class="name">${SHOP_LABEL[shop] || esc(shop)}<span class="sub">${pcs} piece${pcs === 1 ? '' : 's'}</span></span><span class="amount">${fmt(amt)}</span></div></li>`);
+    });
+  });
+  if (failed) rows.push('<li><div class="row"><span class="name sub">Some shops could not be read from Loyverse. Tap Refresh.</span></div></li>');
+  $('todaySalesList').innerHTML = rows.join('');
+  $('todaySalesTotalRow').hidden = !rows.length;
+  $('todaySalesTotal').textContent = fmt(total);
+  // Stock tab: per shop, pieces in stock, sold in 7 days, best sellers
+  $('stockState').hidden = true;
+  $('stockShops').innerHTML = SHOP_STORES.map((st) => {
+    const d = SHOPS[st.key];
+    if (!d || (d.error && !d.sized)) return `<section class="card"><h2>${st.name}</h2><p class="rule-hint">${esc((d && d.error) || 'Could not load')}. Tap Refresh.</p></section>`;
+    const sold = (d.sales || []);
+    const pcs7 = sold.reduce((a, x) => a + x.qty, 0);
+    const amt7 = sold.reduce((a, x) => a + (Number(x.amount) || 0), 0);
+    const best = new Map();
+    sold.forEach((x) => { const k = x.pid || x.name; const b = best.get(k) || { pid: x.pid, name: x.name, qty: 0 }; b.qty += x.qty; best.set(k, b); });
+    const top = [...best.values()].filter((b) => b.qty > 0).sort((a, b) => b.qty - a.qty).slice(0, 5);
+    return `<section class="card">
+      <h2>${st.name} <span class="hint">${d.stale ? 'last saved copy' : 'live'}</span></h2>
+      <ul class="rows">
+        <li><div class="row"><span class="name">Pieces in the shop</span><span class="amount">${stockPieces(d).toLocaleString('en-US')}</span></div></li>
+        <li><div class="row"><span class="name">Sold, last 7 days<span class="sub">${fmt(amt7)}</span></span><span class="amount">${pcs7.toLocaleString('en-US')}</span></div></li>
+      </ul>
+      ${top.length ? `<span class="label comm-list-label">Best sellers, last 7 days</span><ul class="rows">${top.map((b) => `<li><div class="row"><span class="name">${esc(b.pid || '')} <span class="sub-inline">${esc(b.pid && b.name && b.name !== b.pid ? b.name : '')}</span></span><span class="amount">${b.qty} pcs</span></div></li>`).join('')}</ul>` : ''}
+    </section>`;
+  }).join('');
+}
 
 
 // go
