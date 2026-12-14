@@ -8,6 +8,7 @@ on:
     branches: [main]
     paths:
       - 'apps-script/**'
+      - 'finance/statement.js'   # copied into the script as Statement.gs (7 AM statement email)
       - '.github/workflows/deploy-apps-script.yml'
   workflow_dispatch:
 
@@ -51,6 +52,8 @@ jobs:
         working-directory: apps-script
         run: |
           set -euo pipefail
+          # The 7 AM statement email builds the statement with the same code as the Finance page
+          cp ../finance/statement.js Statement.gs
           DESC="$(git log -1 --format=%s | cut -c1-80) ($(git rev-parse --short HEAD))"
 
           clasp push --force

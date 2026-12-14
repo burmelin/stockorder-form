@@ -359,6 +359,7 @@ function handleApi(action, params, body) {
     if (token) out._token = token;
   }
   ensureBackupTrigger();
+  ensureStatementEmailTrigger();
   return jsonOut(out);
 }
 
@@ -1912,6 +1913,181 @@ function ensureBackupTrigger() {
       dailyBackup();
     }
   } catch (e) { console.error('Backup trigger check failed: ' + e); }
+}
+
+// ─── DAILY STATEMENT EMAIL (7 AM) ─────────────────────────────
+// Every morning between 7 and 8 AM (Bangkok) yesterday's daily statement (the same page as
+// Finance → Reports → Statement) is emailed to everyone listed in the "Daily Email" tab of
+// this stock sheet, column A, one address per row, with the statement as a PDF attached (easy
+// to forward to the WeChat group). The owner adds or removes people in that tab; nothing
+// else to change. Addresses are kept in the sheet, not in this public code.
+// The numbers come from finance/statement.js, which the deploy copies here as Statement.gs.
+// The 6 AM Loyverse import (Vercel) runs first, so yesterday's sales are in.
+// The trigger installs itself on the first app request (like the nightly backup).
+// sendStatementEmailNow() can be run from the Apps Script editor to send one at once.
+var EMAIL_TAB       = 'Daily Email';
+var EMAIL_HOUR      = 7;
+var EMAIL_HANDLER   = 'dailyStatementEmail';
+var EMAIL_HEAD      = ['Send to (one email per row)', 'Last sent'];
+
+function emailTab(ss) {
+  ss = ss || SpreadsheetApp.getActiveSpreadsheet();
+  var sh = ss.getSheetByName(EMAIL_TAB);
+  if (!sh) {
+    sh = ss.insertSheet(EMAIL_TAB);
+    sh.getRange(1, 1, 1, 2).setValues([EMAIL_HEAD]).setFontWeight('bold');
+    sh.setFrozenRows(1);
+  }
+  return sh;
+}
+// The addresses in column A (row 2 down) that look like email addresses
+function statementRecipients(sh) {
+  var n = sh.getLastRow();
+  if (n < 2) return [];
+  return sh.getRange(2, 1, n - 1, 1).getValues()
+    .map(function(r) { return String(r[0] || '').trim(); })
+    .filter(function(a) { return /^[^\s@,;]+@[^\s@,;]+\.[^\s@,;]+$/.test(a); });
+}
+
+function isDateValue(v) { return Object.prototype.toString.call(v) === '[object Date]'; }
+
+// Master Entry and Lists of the Finance sheet, in the shape finance/statement.js expects
+// (the same as /api/transactions and /api/dashboard give the Finance page)
+function financeForStatement() {
+  var fin = SpreadsheetApp.openById(financeSheetFile().getId());
+  var tz = Session.getScriptTimeZone();
+  var num = function(v) {
+    var n = typeof v === 'number' ? v : parseFloat(String(v == null ? '' : v).replace(/[^0-9.-]/g, ''));
+    return isFinite(n) ? n : 0;
+  };
+  var me = fin.getSheetByName('Master Entry');
+  var last = me.getLastRow();
+  var rows = last >= 2 ? me.getRange(2, 1, last - 1, 12).getValues() : [];
+  var tx = [];
+  rows.forEach(function(r, i) {
+    if (r[0] === '' || r[0] == null) return;
+    var date = isDateValue(r[0]) ? Utilities.formatDate(r[0], tz, 'yyyy-MM-dd') : String(r[0]);
+    tx.push({
+      row: i + 2, date: date, shop: String(r[1] || ''), customer: String(r[2] || ''),
+      category: String(r[3] || ''), type: String(r[4] || ''),
+      cashIn: num(r[5]), bankIn: num(r[6]), cashOut: num(r[7]), bankOut: num(r[8]), creditAmount: num(r[9]),
+      notes: String(r[11] || '').replace(/\s*\[-?[\d.]+\|-?[\d.]+\|-?[\d.]+\]\s*$/, ''),   // the import's amount stamp
+    });
+  });
+  var lists = { shops: [], customers: [], categories: [] };
+  var ls = fin.getSheetByName('Lists');
+  if (ls) {
+    ls.getRange('A2:F30').getValues().forEach(function(r) {
+      if (r[0] !== '') lists.categories.push({ name: String(r[0]), type: String(r[1] || '') });
+      if (r[3] !== '') lists.shops.push(String(r[3]));
+      if (r[4] !== '') lists.customers.push(String(r[4]));
+    });
+  }
+  return { fin: fin, tx: tx, lists: lists };
+}
+
+// Did the 6 AM Loyverse import succeed today? (newest OK line of the Sync Log, written by Vercel)
+function importRanToday(fin, today) {
+  try {
+    var sh = fin.getSheetByName('Sync Log');
+    if (!sh || sh.getLastRow() < 2) return false;
+    var vals = sh.getRange(2, 1, sh.getLastRow() - 1, 2).getValues();
+    for (var i = vals.length - 1; i >= 0; i--) {
+      if (vals[i][1] !== 'OK') continue;
+      var when = isDateValue(vals[i][0]) ? vals[i][0] : new Date(String(vals[i][0]));
+      if (isNaN(when)) continue;
+      return Statement.bkkDate(when) === today;
+    }
+  } catch (e) { console.error('Sync Log check: ' + e); }
+  return false;
+}
+
+// Short CSS for the email and its PDF (the statement part of finance/styles.css)
+var STATEMENT_CSS = [
+  'body{margin:0;padding:12px;background:#fff;font-family:Arial,Helvetica,sans-serif;color:#111}',
+  '.stmt{font-size:12px;line-height:1.35;max-width:760px}',
+  '.st-head{border-bottom:2px solid #111;padding-bottom:6px;margin-bottom:8px}',
+  '.st-brand{font-size:10px;font-weight:800;letter-spacing:.18em;text-transform:uppercase;color:#555}',
+  'h2{font-size:19px;margin:1px 0}.st-period{font-size:13px;font-weight:600}',
+  '.st-made{font-size:10px;color:#666;margin-top:4px}',
+  'h3{font-size:13px;margin:16px 0 6px;padding-bottom:3px;border-bottom:1px solid #111;text-transform:uppercase;letter-spacing:.05em}',
+  'h3 span{font-weight:400;text-transform:none;letter-spacing:0;color:#666;font-size:11px}',
+  'table{width:100%;border-collapse:collapse}',
+  'th,td{padding:4px 5px;text-align:left;vertical-align:top;border-bottom:1px solid #e3e3e3}',
+  'th{font-size:10px;text-transform:uppercase;letter-spacing:.04em;color:#555;border-bottom:1px solid #999}',
+  '.num{text-align:right;white-space:nowrap}.nowrap{white-space:nowrap}',
+  '.tot{font-weight:700;background:#f5f5f5}',
+  'tr.strong td{font-weight:800}tr.rule td{border-top:1.5px solid #111}tr.muted td{color:#666}',
+  'tr.sect td{font-size:10px;font-weight:800;text-transform:uppercase;letter-spacing:.06em;color:#0054A5;padding-top:9px;border-bottom:none}',
+  'tfoot td{font-weight:800;border-top:1.5px solid #111;border-bottom:none}',
+  '.st-kpis div{display:inline-block;vertical-align:top;width:45%;border:1px solid #ddd;border-radius:8px;padding:7px 9px;margin:12px 8px 0 0}',
+  '.st-kpis span{display:block;font-size:10px;text-transform:uppercase;letter-spacing:.05em;color:#555;font-weight:700}',
+  '.st-kpis b{display:block;font-size:17px}.st-kpis small{color:#666;font-size:10px}',
+  '.note{color:#666;font-size:11px}.st-none{color:#666}.st-cats{font-size:11px;color:#444;margin-top:6px}',
+  '.st-foot{margin-top:16px;font-size:10px;color:#666;border-top:1px solid #ddd;padding-top:6px}',
+  '.st-warn{border:1px solid #c77700;background:#fff6e5;padding:8px 10px;border-radius:6px;margin-bottom:10px;font-size:12px}',
+].join('\n');
+
+// Builds yesterday's statement and emails it. force: send even if it was already sent today.
+function sendStatementEmail(force) {
+  var sh = emailTab();
+  var to = statementRecipients(sh);
+  if (!to.length) return { success: false, error: 'No email addresses in the "' + EMAIL_TAB + '" tab' };
+  var props = PropertiesService.getScriptProperties();
+  var today = Statement.bkkDate(new Date());
+  var day = Statement.dayBefore(today);
+  if (!force && props.getProperty('STATEMENT_SENT') === day) return { success: true, skipped: 'already sent', day: day };
+
+  var data = financeForStatement();
+  var s = Statement.build(data.tx, data.lists, day, day);
+  s.madeAt = new Date();
+  var warn = importRanToday(data.fin, today) ? '' :
+    '<p class="st-warn"><b>Note:</b> the 6 AM Loyverse import has not finished today, so some of ' +
+    Statement.longDate(day) + "'s sales may be missing. Open Finance and tap Refresh for the full numbers.</p>";
+  var page = '<!DOCTYPE html><html><head><meta charset="utf-8"><style>' + STATEMENT_CSS + '</style></head><body>' +
+             warn + '<article class="stmt">' + Statement.html(s) + '</article></body></html>';
+  var name = 'Burmelin-statement-' + day;
+  var pdf = Utilities.newBlob(page, 'text/html', name + '.html').getAs('application/pdf').setName(name + '.pdf');
+  var subject = BUSINESS_NAME + ' Daily Statement — ' + Statement.longDate(day, true);
+  var plain = subject + '\n\nSales ฿' + Math.round(s.sales.total).toLocaleString('en-US') +
+              ' · Closing cash + bank ฿' + Math.round(s.close.total).toLocaleString('en-US') +
+              '\nThe full statement is attached as a PDF.';
+  GmailApp.sendEmail(to.join(','), subject, plain, { htmlBody: page, attachments: [pdf], name: BUSINESS_NAME + ' Office' });
+
+  props.setProperty('STATEMENT_SENT', day);
+  var stamp = Utilities.formatDate(new Date(), Session.getScriptTimeZone(), 'd MMM yyyy HH:mm');
+  sh.getRange(2, 2).setValue(Statement.longDate(day) + ' sent ' + stamp + ' to ' + to.length);
+  return { success: true, day: day, sentTo: to.length };
+}
+
+// The 7 AM trigger. A failure is written in the tab and emailed to the script's owner.
+function dailyStatementEmail() {
+  try { sendStatementEmail(false); }
+  catch (e) {
+    console.error('Daily statement email failed: ' + e);
+    try {
+      emailTab().getRange(2, 2).setValue('FAILED ' + Utilities.formatDate(new Date(), Session.getScriptTimeZone(), 'd MMM HH:mm') + ': ' + e);
+      var me = Session.getEffectiveUser().getEmail();
+      if (me) GmailApp.sendEmail(me, BUSINESS_NAME + ' daily statement was NOT sent', 'The 7 AM statement email failed: ' + e +
+        '\n\nOpen Finance → Reports → Statement and share it by hand today.');
+    } catch (e2) { console.error(e2); }
+  }
+}
+
+// Run from the Apps Script editor to send yesterday's statement now (even if already sent)
+function sendStatementEmailNow() { return sendStatementEmail(true); }
+
+// Called on app requests: at most once a day, makes sure the 7 AM trigger and the tab exist.
+function ensureStatementEmailTrigger() {
+  var today = Utilities.formatDate(new Date(), Session.getScriptTimeZone(), 'yyyy-MM-dd');
+  if (PASSWORD_PROPS.EMAIL_CHECKED === today) return;
+  try {
+    PropertiesService.getScriptProperties().setProperty('EMAIL_CHECKED', today);
+    PASSWORD_PROPS.EMAIL_CHECKED = today;
+    emailTab();
+    var has = ScriptApp.getProjectTriggers().some(function(t) { return t.getHandlerFunction() === EMAIL_HANDLER; });
+    if (!has) ScriptApp.newTrigger(EMAIL_HANDLER).timeBased().everyDays(1).atHour(EMAIL_HOUR).create();
+  } catch (e) { console.error('Statement email trigger check failed: ' + e); }
 }
 
 // ─── OWNER LOGIN ──────────────────────────────────────────────
