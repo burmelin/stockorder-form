@@ -321,6 +321,13 @@ function renderDashboard(d) {
   $('totalBank').textContent = fmt(d.totals.bank);
   $('bankRowAmount').innerHTML = `${fmt(d.totals.bank)}<span class="chevron">›</span>`;
   $('bankRowAmount').className = 'amount ' + (d.totals.bank < 0 ? 'neg' : 'pos');
+  // Website Bank: the website's own account (Stripe pays out there), not part of Bank
+  const web = d.totals.websiteBank || 0;
+  $('webBankItem').hidden = !d.website;
+  $('heroWeb').hidden = !d.website;
+  $('totalWeb').textContent = fmt(web);
+  $('webBankAmount').innerHTML = `${fmt(web)}<span class="chevron">›</span>`;
+  $('webBankAmount').className = 'amount ' + (web < 0 ? 'neg' : 'pos');
   $('totalGrand').textContent = fmt(d.totals.grand);
   $('heroCredit').textContent = fmt(d.totalCredit);
   $('drawerTotal').textContent = fmt(d.shops.reduce((n, s) => n + s.cash, 0));
@@ -709,7 +716,7 @@ let currentDetail = null;
 
 async function openDetail(kind, name) {
   showPage('detail');
-  $('detailTitle').textContent = kind === 'bank' ? 'Bank (KBank)' : kind === 'shop' ? Statement.label(name) : name;
+  $('detailTitle').textContent = kind === 'bank' ? (name === Statement.WEBSITE ? 'Website Bank (Stripe)' : 'Bank (KBank)') : kind === 'shop' ? Statement.label(name) : name;
   $('detailSub').textContent = 'Loading…';
   $('detailSummary').innerHTML = '';
   $('detailList').innerHTML = '';
@@ -722,7 +729,7 @@ async function openDetail(kind, name) {
   try {
     const tx = await loadTx();
     if (kind === 'bank') {
-      const rows = Statement.bankRows(tx);
+      const rows = Statement.bankRows(tx, name === Statement.WEBSITE);
       currentDetail.allRows = rows;
       currentDetail.headline = rows.length ? rows[rows.length - 1]._run : 0;
       $('detailFilter').hidden = false;
@@ -815,6 +822,10 @@ function renderDetail() {
 
 // Plain names on the Bank page: what the money is, not the sheet's category name
 function bankLabel(t) {
+  if (t.shop === Statement.WEBSITE) {
+    if (t.category === 'Retail Sale') return t.bankIn < 0 ? 'Website refund' : 'Website order';
+    if (t.category === 'Card Fee') return 'Stripe fee';
+  }
   if (t.category === 'Retail Sale') return 'Card / QR sales';
   if (t.category === 'Card Fee') return 'Card fee (estimated)';
   return Statement.catLabel(t.category);
@@ -865,6 +876,8 @@ $('shareBtn').addEventListener('click', () => {
 $('shopList').addEventListener('click', (e) => { const el = e.target.closest('[data-shop]'); if (el) openDetail('shop', el.dataset.shop); });
 $('bankRow').addEventListener('click', () => openDetail('bank', 'Bank'));
 $('heroBank').addEventListener('click', () => openDetail('bank', 'Bank'));
+$('webBankRow').addEventListener('click', () => openDetail('bank', Statement.WEBSITE));
+$('heroWeb').addEventListener('click', () => openDetail('bank', Statement.WEBSITE));
 $('creditList').addEventListener('click', (e) => { const el = e.target.closest('[data-customer]'); if (el) openDetail('customer', el.dataset.customer); });
 
 // ---- record form ----

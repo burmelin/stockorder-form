@@ -73,7 +73,7 @@
         <section class="card hero">
           <span class="label">Money on hand</span>
           <span class="hero-value" id="totalGrand">&mdash;</span>
-          <div class="hero-split"><span>Cash <b id="totalCash">&mdash;</b></span><span id="heroBank" class="tappable">Bank <b id="totalBank">&mdash;</b> ›</span></div>
+          <div class="hero-split"><span>Cash <b id="totalCash">&mdash;</b></span><span id="heroBank" class="tappable">Bank <b id="totalBank">&mdash;</b> ›</span><span id="heroWeb" class="tappable" hidden>Website <b id="totalWeb">&mdash;</b> ›</span></div>
           <div class="hero-owed">
             <div><span class="label">Customers owe you</span><span class="hero-owed-value" id="heroCredit">&mdash;</span></div>
             <span id="overduePill" class="pill" hidden></span>
@@ -119,6 +119,10 @@
           <ul class="rows"><li><div class="row tappable" id="bankRow">
             <span class="name">KBank <span class="hint">card, QR, fees</span></span>
             <span class="amount pos" id="bankRowAmount">&mdash;</span>
+          </div></li>
+          <li id="webBankItem" hidden><div class="row tappable" id="webBankRow">
+            <span class="name">Website Bank <span class="hint">burmelin.com, after Stripe fee</span></span>
+            <span class="amount pos" id="webBankAmount">&mdash;</span>
           </div></li></ul>
         </section>
 

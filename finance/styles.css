@@ -155,7 +155,7 @@ button, input, select, textarea { font-family: inherit; }
 /* ---------- home ---------- */
 .hero { padding: 16px; }
 .hero-value { display: block; font-family: var(--f-display); font-weight: 700; font-size: var(--num-xl); line-height: 1; margin: 8px 0 10px; }
-.hero-split { display: flex; gap: 18px; font-size: 13px; color: var(--stone); }
+.hero-split { display: flex; flex-wrap: wrap; gap: 4px 18px; font-size: 13px; color: var(--stone); }
 .hero-split b { color: var(--ink); font-weight: 600; }
 .hero-owed { border-top: 1px solid var(--sunk); margin-top: 14px; padding-top: 12px; display: flex; justify-content: space-between; align-items: flex-end; gap: 10px; }
 .hero-owed-value { display: block; font-family: var(--f-display); font-weight: 700; font-size: var(--num-m); line-height: 1; margin-top: 6px; color: var(--blue); }

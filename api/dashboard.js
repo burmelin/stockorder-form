@@ -3,6 +3,7 @@
 const { askScript, readMasterEntry, lastSync, SHEET_ID, MOCK, MOCK_CUSTOMER_SHOPS, getSheetsClient, checkPin, serialToDate, num, customerShopMap } = require('./_google');
 
 const { needsList, sheetHealth } = require('./_needs');
+const { WEBSITE, ORDERS_TAB, websiteNeeds } = require('./_stripe');
 
 const COLLECTION = 'Collection (to Palladium)';
 
@@ -20,13 +21,15 @@ async function needsYou(req, res) {
   }
   try {
     const sheets = getSheetsClient();
-    const [script, master, props] = await Promise.all([
+    const [script, master, props, webTab] = await Promise.all([
       askScript('ownerNeedsYou', { token: String(req.headers['x-owner-token'] || '').trim() }),
       readMasterEntry(sheets),
       sheets.spreadsheets.get({ spreadsheetId: SHEET_ID, fields: 'properties(locale,timeZone)' })
         .then((r) => r.data.properties).catch((err) => { console.error(err); return null; }),
+      // website items whose stock did not come off Palladium (no tab yet = no website orders)
+      sheets.spreadsheets.values.get({ spreadsheetId: SHEET_ID, range: `'${ORDERS_TAB}'!A2:I` }).then((r) => r.data.values || []).catch(() => []),
     ]);
-    const health = sheetHealth(props, master);
+    const health = sheetHealth(props, master).concat(websiteNeeds(webTab));
     if (!script || script.success !== true) {
       // an Apps Script from before this list (it is deployed by itself after a merge)
       return res.json({ items: health, note: (script && script.error) || 'The stock list could not be read' });
@@ -73,7 +76,9 @@ module.exports = async function handler(req, res) {
 
     // Column indexes (0-based within A2:L): A date, B shop, C customer, D category,
     // E type, F cashIn, G bankIn, H cashOut, I bankOut, J creditAmt, K enteredBy, L notes
-    let totalCashIn = 0, totalCashOutNonCollection = 0, totalBankIn = 0, totalBankOut = 0;
+    // The website's money is in its own bank account (Stripe pays out there, not to KBank),
+    // so rows of shop Website count in Website Bank, never in Bank.
+    let totalCashIn = 0, totalCashOutNonCollection = 0, totalBankIn = 0, totalBankOut = 0, websiteBank = 0;
     const shopCash = Object.fromEntries(shops.map((s) => [s, 0]));
     const credit = Object.fromEntries(customers.map((c) => [c, { sales: 0, payments: 0, lastPayment: null }]));
 
@@ -84,8 +89,8 @@ module.exports = async function handler(req, res) {
       const cashIn = num(r[5]), bankIn = num(r[6]), cashOut = num(r[7]), bankOut = num(r[8]), creditAmt = num(r[9]);
 
       totalCashIn += cashIn;
-      totalBankIn += bankIn;
-      totalBankOut += bankOut;
+      if (shop === WEBSITE) websiteBank += bankIn - bankOut;
+      else { totalBankIn += bankIn; totalBankOut += bankOut; }
       if (category !== COLLECTION) totalCashOutNonCollection += cashOut;
 
       if (shop in shopCash) {
@@ -118,8 +123,9 @@ module.exports = async function handler(req, res) {
     });
 
     res.json({
-      totals: { cash: totalCash, bank: totalBank, grand: totalCash + totalBank },
-      shops: shops.map((name) => ({ name, cash: shopCash[name] })),
+      totals: { cash: totalCash, bank: totalBank, websiteBank, grand: totalCash + totalBank + websiteBank },
+      website: shops.includes(WEBSITE) || websiteBank !== 0,
+      shops: shops.filter((name) => name !== WEBSITE).map((name) => ({ name, cash: shopCash[name] })),
       credit: creditList,
       totalCredit: creditList.reduce((s, c) => s + c.balance, 0),
       lists: { shops, customers, customerShops, categories },
@@ -136,7 +142,8 @@ module.exports = async function handler(req, res) {
 
 function mockData() {
   return {
-    totals: { cash: 62420, bank: 0, grand: 62420 },
+    totals: { cash: 62420, bank: 0, websiteBank: 2883, grand: 65303 },
+    website: true,
     shops: [
       { name: 'Palladium', cash: 76000 },
       { name: 'Bicasso 1', cash: 2100 },

@@ -23,7 +23,7 @@ const TX = [
 
 test('statement: opening + period = closing, and a collection only moves cash', () => {
   const s = build(TX, LISTS, '2026-11-02', '2026-11-03');
-  assert.deepEqual(s.open, { cash: 1000, bank: 5000, total: 6000, credit: 0, shop: { 'Bicasso 1': 1000, Palladium: 0 } });
+  assert.deepEqual(s.open, { cash: 1000, bank: 5000, web: 0, total: 6000, credit: 0, shop: { 'Bicasso 1': 1000, Palladium: 0 } });
   // cash: 1000 + 3000 sale + 1000 payment - 800 salary (the collection is not spending)
   assert.equal(s.close.cash, 4200);
   assert.equal(s.close.bank, 5000 + 2000 - 1500);

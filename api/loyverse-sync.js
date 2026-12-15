@@ -19,9 +19,10 @@
 // updated in place on the next run, never duplicated. A Loyverse row someone corrected
 // by hand in the sheet is kept as it is (see planSync / planMovements). Vercel Cron calls it daily
 // (see vercel.json) with "Authorization: Bearer $CRON_SECRET".
-const { takeImportLock, releaseImportLock, verifyWritten, appendMasterRows, logSync, SHEET_ID, MOCK, MOCK_CUSTOMER_SHOPS, getSheetsClient, currentPin, checkPin, readMasterEntry, sheetFullError, customerShopMap } = require('./_google');
+const { askScript, takeImportLock, releaseImportLock, verifyWritten, appendMasterRows, logSync, SHEET_ID, MOCK, MOCK_CUSTOMER_SHOPS, getSheetsClient, currentPin, checkPin, readMasterEntry, sheetFullError, customerShopMap } = require('./_google');
 const { TAG, ID_COL, DELETED_TAB, deletedKeys, dropDeleted, TIMEZONE, lvGetAll, localDate, addDays, mapStores, mapDevices, shopResolver, neighbourAccounts, dailyTotals, planSync, planMovements, planFees, planCounts } = require('./_loyverse');
 const { DEPOSITS_TAB, depositsFromRows, learnedRate } = require('./_cardfees');
+const { syncWebsite } = require('./_stripe');
 
 const MOCK_SHOPS = ['Palladium', 'Bicasso 1', 'Bicasso 2', 'Nana', 'Burmelin'];
 const SAVE_BACK_DAYS = 7;
@@ -107,6 +108,24 @@ module.exports = async function handler(req, res) {
       accounts = neighbourAccounts(customerShopMap(listRows.map((r) => [r[1], r[2]])));
     }
 
+    // Website orders paid with Stripe (see _stripe.js): their own rows, shop Website. A Stripe
+    // problem is reported but never stops the Loyverse import.
+    let website = { ok: true, off: true };
+    if (!MOCK) {
+      try {
+        website = await syncWebsite({ sheets, sheetId: SHEET_ID, existing, deleted, dryRun, appendMasterRows, verifyWritten, today });
+        // A Refresh by the owner takes new website orders off Palladium stock now (otherwise
+        // the Stock sheet's hourly job does it). A failure here is only reported.
+        const token = String(req.headers['x-owner-token'] || '').trim();
+        if (!dryRun && website.lines && token) {
+          website.stock = await askScript('websiteStockOff', { token }).catch((err) => ({ success: false, error: err.message }));
+        }
+      } catch (err) {
+        console.error(err);
+        website = { ok: false, error: 'Website (Stripe) import failed: ' + err.message };
+      }
+    }
+
     // Receipts are filtered by created_at on the API side; widen the window by a day on
     // each side so timezone offsets and receipts synced late from an offline till are
     // caught, then bucket precisely by the receipt's local sale date.
@@ -154,6 +173,7 @@ module.exports = async function handler(req, res) {
       ok: true, dryRun, mock: MOCK, timezone: TIMEZONE, from, to, feeRate,
       results: plan, unmatchedStores: unmatchedCounts, tills, warnings,
       added: dryRun ? 0 : toAdd.length, updated: dryRun ? 0 : toUpdate.length,
+      website,
     };
     const datesText = from === to ? from : `${from} to ${to}`;
     // Only what really needs a look: rows kept on purpose (typed or corrected by hand) are
@@ -165,6 +185,8 @@ module.exports = async function handler(req, res) {
       toCheck ? `${toCheck} left for you to check` : '',
       flagged ? `${flagged} new row${flagged === 1 ? '' : 's'} to look at` : '',
       warnings.length ? `${warnings.length} warning${warnings.length === 1 ? '' : 's'}` : '',
+      website.added ? `website +${website.added}` : '',
+      website.ok ? '' : website.error,
     ].filter(Boolean).join(', ');
     if (dryRun || MOCK) return send(200, result);
     if (!toAdd.length && !toUpdate.length && !marks.length) {
