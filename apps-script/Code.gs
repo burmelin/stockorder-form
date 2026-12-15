@@ -321,6 +321,8 @@ function handleApi(action, params, body) {
     case 'transferResult':       out = transferResult(body, body.transferId, body.result); break;
     case 'transferList':         out = transferList(body); break;
     case 'ownerNeedsYou':        out = ownerNeedsYou(body); break;
+    // Finance Refresh (owner token): take paid website orders off Palladium stock right away
+    case 'websiteStockOff':      out = (body && isOwner(body.auth)) ? websiteStockOff() : { success: false, error: 'Owner login required.', needLogin: true }; break;
     case 'getAllRetailStock':     out = getAllRetailStock(); break;
     case 'getStoreStock':        out = getRetailStock(body && body.storeName); break;
     case 'getSalesToday':        out = getSalesToday(body && body.storeName); break;
@@ -360,6 +362,7 @@ function handleApi(action, params, body) {
   }
   ensureBackupTrigger();
   ensureStatementEmailTrigger();
+  ensureWebsiteStockTrigger();
   return jsonOut(out);
 }
 
@@ -1646,6 +1649,141 @@ function palladiumSell(b, items, saleId) {
   } finally {
     lock.releaseLock();
   }
+}
+
+// ─── WEBSITE ORDERS → PALLADIUM STOCK ─────────────────────────
+// Website (burmelin.com) orders are packed and sent from Palladium. The Finance import
+// (Vercel api/_stripe.js) writes each paid order's items into the Finance sheet tab
+// "Website Orders" with Stock = "To take off". Every hour (and right after Finance Refresh)
+// this takes those pieces off Palladium Stock, logs them in Sales Log / Stock History as
+// store "Palladium", and writes back "Taken off <time> · <code> <colour> <size>".
+//
+// The website names colours ("Olive Green 59#", "Navy Stripe"); Palladium uses a code and a
+// colour number. The Stock sheet tab "Website Items" says which is which:
+//   Website item | Website colour | Code | Colour
+//   Long Sleeve Linen Shirt |            | T9027 |        <- colour blank: the number in the
+//   Striped Linen Shirt     | Navy Stripe| T8028 | 2         website colour is used (59# -> 59)
+// A line that can't be matched, or has too few pieces, says why and is tried again next hour.
+var WEBSITE_ITEMS_TAB = 'Website Items';
+var WEBSITE_ITEMS_HEADERS = ['Website item', 'Website colour', 'Code', 'Colour'];
+var WEBSITE_ORDERS_TAB = 'Website Orders';      // in the Finance sheet
+var WEBSITE_TODO = 'To take off';
+var WEBSITE_HANDLER = 'websiteStockOffHourly';
+
+function websiteItemsSheet(ss) {
+  var sh = ss.getSheetByName(WEBSITE_ITEMS_TAB);
+  if (!sh) {
+    sh = ss.insertSheet(WEBSITE_ITEMS_TAB);
+    sh.getRange(1, 1, 1, WEBSITE_ITEMS_HEADERS.length).setValues([WEBSITE_ITEMS_HEADERS]).setFontWeight('bold');
+    sh.setFrozenRows(1);
+  }
+  return sh;
+}
+
+// rows = "Website Items" rows (no header); hasRow(pid, col, sz) says if Palladium Stock has it.
+// Returns { pid, col } or { error } in plain words.
+function websiteMatch(rows, item, colour, size, hasRow) {
+  var low = function(v) { return String(v || '').replace(/\s+/g, ' ').trim().toLowerCase(); };
+  var it = low(item), co = low(colour), code = '', col = '', anyCode = '';
+  for (var i = 0; i < rows.length; i++) {
+    var r = rows[i];
+    if (low(r[0]) !== it || !String(r[2] || '').trim()) continue;
+    if (co && low(r[1]) === co && String(r[3] || '').trim()) { code = String(r[2]).trim(); col = String(r[3]).trim(); break; }
+    if (!low(r[1]) && !code) code = String(r[2]).trim();
+    if (!anyCode) anyCode = String(r[2]).trim();
+  }
+  if (!code) code = anyCode;   // the item is known by another colour's line
+  if (!code) return { error: 'Needs code: no Palladium code for "' + item + '" in the Stock sheet tab Website Items' };
+  if (!col) {
+    var m = String(colour || '').match(/(\d+)\s*#?\s*$/);
+    if (!m) return { error: 'Needs colour: which ' + code + ' colour number is "' + colour + '"? Add it in the Stock sheet tab Website Items' };
+    col = m[1];
+    // Palladium writes some colours with "#" (F1165 12#): use whichever it has
+    if (!hasRow(code, col, size) && hasRow(code, col + '#', size)) col = col + '#';
+  }
+  return { pid: code, col: col };
+}
+
+function websiteStockOff() {
+  var lock = LockService.getScriptLock();
+  try { lock.waitLock(25000); } catch (e) { return { success: false, error: 'Server busy — please try again.' }; }
+  try {
+    var fin = SpreadsheetApp.openById(financeSheetFile().getId());
+    var tab = fin.getSheetByName(WEBSITE_ORDERS_TAB);
+    if (!tab || tab.getLastRow() < 2) return { success: true, done: 0, left: 0 };
+    var lines = tab.getRange(2, 1, tab.getLastRow() - 1, 9).getValues();
+    var todo = [];
+    lines.forEach(function(r, i) {
+      var st = String(r[8] || '').trim();
+      if (st && !/^Taken off/i.test(st) && String(r[2] || '').trim()) todo.push(i);
+    });
+    if (!todo.length) return { success: true, done: 0, left: 0 };
+
+    var ss = SpreadsheetApp.getActiveSpreadsheet();
+    var sheet = getPalladiumSheet(ss);
+    if (!sheet) return { success: false, error: 'Palladium stock tab not found.' };
+    var data = sheet.getDataRange().getValues();
+    var rowOf = {};
+    for (var r = sheetDataStart(data); r < data.length; r++) {
+      var k = String(data[r][1]).trim() + '|' + String(data[r][3]).trim() + '|' + String(data[r][4]).trim();
+      if (rowOf[k] === undefined) rowOf[k] = r;
+    }
+    var hasRow = function(pid, col, sz) { return rowOf[pid + '|' + col + '|' + sz] !== undefined; };
+    var items = websiteItemsSheet(ss);
+    var map = items.getLastRow() >= 2 ? items.getRange(2, 1, items.getLastRow() - 1, 4).getValues() : [];
+    var log = getSalesLogSheet(ss);
+
+    // each line's number within its order, so a retry finds its own Sales Log line
+    var nth = {}, seq = lines.map(function(r) { var id = String(r[2]); nth[id] = (nth[id] || 0) + 1; return nth[id]; });
+    var now = new Date(), stamp = Utilities.formatDate(now, 'Asia/Bangkok', 'd MMM HH:mm');
+    var stock = {}, logRows = [], changes = [], done = 0, left = 0;
+    todo.forEach(function(i) {
+      var L = lines[i], sz = String(L[5] || '').trim(), qty = parseInt(L[6], 10) || 1;
+      var saleId = 'WEB-' + String(L[2]).trim() + '#' + seq[i];
+      if (findLoggedSale(log, saleId)) { L[8] = 'Taken off (already) · ' + saleId; return; }
+      var m = websiteMatch(map, L[3], L[4], sz, hasRow);
+      if (m.error) { L[8] = m.error; left++; return; }
+      var key = m.pid + '|' + m.col + '|' + sz, row = rowOf[key];
+      if (row === undefined) { L[8] = 'Not in Palladium Stock: ' + m.pid + ' colour ' + m.col + ' size ' + sz; left++; return; }
+      if (stock[key] === undefined) stock[key] = { before: parseInt(data[row][5], 10) || 0 };
+      var have = stock[key].after !== undefined ? stock[key].after : stock[key].before;
+      if (have < qty) { L[8] = 'Not enough stock: only ' + have + ' of ' + m.pid + ' colour ' + m.col + ' size ' + sz + ' at Palladium'; left++; return; }
+      stock[key].after = have - qty;
+      logRows.push([now, 'Palladium', String(data[row][0] || (m.pid + m.col + sz)), m.pid, m.col, sz, qty, stock[key].after, saleId]);
+      L[8] = 'Taken off ' + stamp + ' · ' + m.pid + ' ' + m.col + ' ' + sz;
+      done++;
+    });
+    Object.keys(stock).forEach(function(key) {
+      if (stock[key].after === undefined) return;
+      var row = rowOf[key];
+      sheet.getRange(row + 1, 6).setValue(stock[key].after);
+      changes.push({ store: 'Palladium', pid: String(data[row][1]).trim(), col: String(data[row][3]).trim(), sz: String(data[row][4]).trim(),
+                     before: stock[key].before, after: stock[key].after });
+    });
+    if (logRows.length) log.getRange(log.getLastRow() + 1, 1, logRows.length, SALES_LOG_HEADERS.length).setValues(logRows);
+    if (changes.length) logHistory(ss, changes, 'Website sale', 'Website', 'Website');
+    tab.getRange(2, 9, lines.length, 1).setValues(lines.map(function(L) { return [L[8]]; }));
+    SpreadsheetApp.flush();
+    return { success: true, done: done, left: left };
+  } catch (e) {
+    return { success: false, error: e.toString() };
+  } finally {
+    lock.releaseLock();
+  }
+}
+function websiteStockOffHourly() { var r = websiteStockOff(); if (!r.success) console.error('Website stock: ' + r.error); }
+
+// Called on app requests: at most once a day, makes sure the hourly website stock trigger exists.
+function ensureWebsiteStockTrigger() {
+  var today = Utilities.formatDate(new Date(), Session.getScriptTimeZone(), 'yyyy-MM-dd');
+  if (PASSWORD_PROPS.WEBSITE_CHECKED === today) return;
+  try {
+    PropertiesService.getScriptProperties().setProperty('WEBSITE_CHECKED', today);
+    PASSWORD_PROPS.WEBSITE_CHECKED = today;
+    websiteItemsSheet(SpreadsheetApp.getActiveSpreadsheet());
+    var has = ScriptApp.getProjectTriggers().some(function(t) { return t.getHandlerFunction() === WEBSITE_HANDLER; });
+    if (!has) ScriptApp.newTrigger(WEBSITE_HANDLER).timeBased().everyHours(1).create();
+  } catch (e) { console.error('Website stock trigger check failed: ' + e); }
 }
 
 // ─── PALLADIUM RECOUNT ────────────────────────────────────────
