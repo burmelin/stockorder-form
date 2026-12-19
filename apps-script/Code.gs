@@ -321,6 +321,7 @@ function handleApi(action, params, body) {
     case 'transferResult':       out = transferResult(body, body.transferId, body.result); break;
     case 'transferList':         out = transferList(body); break;
     case 'ownerNeedsYou':        out = ownerNeedsYou(body); break;
+    case 'ownerByHandDone':      out = ownerByHandDone(body, body.orderId); break;
     // Finance Refresh (owner token): take paid website orders off Palladium stock right away
     case 'websiteStockOff':      out = (body && isOwner(body.auth)) ? websiteStockOff() : { success: false, error: 'Owner login required.', needLogin: true }; break;
     case 'getAllRetailStock':     out = getAllRetailStock(); break;
@@ -796,7 +797,10 @@ function loyverseResult(b, orderId, result) {
     var text;
     if (result.ok) {
       var missing = (result.missing || []).map(String).slice(0, 20);
-      text = 'Added ' + loyverseStamp() + ' · ' + (parseInt(result.pcs) || 0) + ' pcs'
+      var pcs = parseInt(result.pcs) || 0;
+      // Nothing matched (19 Dec 2026: FD9042 had no colours/sizes in Loyverse, the sheet said
+      // "Added · 0 pcs" and nobody noticed): say "Nothing added", not "Added".
+      text = (pcs === 0 && missing.length ? 'Nothing added ' : 'Added ') + loyverseStamp() + ' · ' + pcs + ' pcs'
            + (missing.length ? ' · not in Loyverse, add by hand: ' + missing.join(', ') : '');
     } else {
       text = 'Failed: ' + String(result.error || 'unknown error').slice(0, 200);
@@ -940,19 +944,38 @@ function transferList(b) {
   return { success: true, shop: shop, transfers: out };
 }
 
+// The owner added a delivery's missing sizes to Loyverse by hand: note it on the order, so the
+// "Needs you" list stops showing it. Owner only (not the Board). The text before stays as it was.
+function ownerByHandDone(b, orderId) {
+  if (!b || !isOwner(b.auth)) return { success: false, error: 'Owner login required.', needLogin: true };
+  var lock = LockService.getScriptLock();
+  try { lock.waitLock(25000); } catch (e) { return { success: false, error: 'Server busy — please try again.' }; }
+  try {
+    var order = findOrder(orderId);
+    if (!order) return { success: false, error: 'Order not found: ' + orderId };
+    var lv = order.loyverse;
+    if (/added by hand/.test(lv)) return { success: true, already: true, loyverse: lv };
+    if (!/add by hand:/.test(lv)) return { success: false, error: 'This order has nothing to add by hand.' };
+    lv = lv + ' · added by hand ' + loyverseStamp();
+    updateOrderRow(orderId, { loyverse: lv });
+    SpreadsheetApp.flush();
+    return { success: true, loyverse: lv };
+  } finally { lock.releaseLock(); }
+}
+
 // ─── "NEEDS YOU" LIST FOR THE OWNER (Finance Home) ────────────
 // Things in the Stock sheet that went wrong half-way and that nobody would notice otherwise
 // (audit 12 Dec 2026, problems 8 and 10). Read-only; the owner login only. Finance's server
 // asks for it and adds what only the Finance sheet knows (sales whose money is missing).
 //   deliveries: Burmelin / Nana orders whose pieces did not reach Loyverse: Failed, or still
-//               "To add" / "Adding" 15 minutes after Done; and, for 3 days, deliveries that were
-//               added but had sizes Loyverse doesn't know (to add by hand)
+//               "To add" / "Adding" 15 minutes after Done; and deliveries that had sizes Loyverse
+//               doesn't know (to add by hand), until the owner taps "I added them" (ownerByHandDone).
+//               Until 19 Dec this was for 3 days only, and FD9042 (23 Nov) was never seen.
 //   transfers:  shop-to-shop moves that Failed or are still "Moving" after 15 minutes
 //   sales:      every Palladium sale of the last 14 days (id, when, pieces, items), so Finance
 //               can check each one has its money in the drawer
 var NEEDS_STUCK_MS = 15 * 60 * 1000;
 var NEEDS_SALE_DAYS = 14;
-var NEEDS_BYHAND_DAYS = 3;
 function needsTime(v) {
   if (v instanceof Date) return v.getTime();
   var m = /^(\d{1,2})\/(\d{1,2})\/(\d{4})(?:\s+(\d{1,2}):(\d{2}))?/.exec(String(v || ''));
@@ -976,7 +999,7 @@ function ownerNeedsYou(b, nowMs) {
       var item = { orderId: String(r[0]), shop: shop, done: done ? new Date(done).toISOString() : '', pcs: parseInt(r[7], 10) || 0, status: lv };
       if (/^Failed/.test(lv)) item.problem = 'failed';
       else if ((lv === 'To add' || /^Adding/.test(lv)) && age > NEEDS_STUCK_MS) item.problem = 'stuck';
-      else if (/^Added/.test(lv) && /add by hand/.test(lv) && age < NEEDS_BYHAND_DAYS * DAY_MS) item.problem = 'byhand';
+      else if (/^(Added|Nothing added)/.test(lv) && /add by hand:/.test(lv) && !/added by hand/.test(lv)) item.problem = 'byhand';
       if (item.problem) out.deliveries.push(item);
     });
   }

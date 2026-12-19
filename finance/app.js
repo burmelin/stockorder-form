@@ -376,9 +376,25 @@ async function loadNeeds() {
     $('needsCard').hidden = !items.length;
     $('needsCount').textContent = items.length ? `${items.length} thing${items.length === 1 ? '' : 's'}` : '';
     $('needsList').innerHTML = items.map((x) => `
-      <li><b>${esc(x.title)}</b><span class="detail">${esc(x.detail)}</span><span class="what">${esc(x.what)}</span></li>`).join('');
+      <li><b>${esc(x.title)}</b><span class="detail">${esc(x.detail)}</span><span class="what">${esc(x.what)}</span>${
+        x.action === 'byhand' && !VIEW_ONLY ? `<button type="button" class="ghost-btn needs-btn" data-byhand="${esc(x.orderId)}">I added them</button>` : ''}</li>`).join('');
   } catch (e) { /* offline: Home still works without the list */ }
 }
+// "I added them" on a delivery whose sizes were added to Loyverse by hand
+document.addEventListener('click', async (e) => {
+  const b = e.target.closest && e.target.closest('[data-byhand]');
+  if (!b) return;
+  b.disabled = true; b.textContent = 'Saving…';
+  try {
+    const resp = await api('/api/dashboard?byhand=1', { method: 'POST', body: JSON.stringify({ orderId: b.dataset.byhand }) });
+    const d = await resp.json().catch(() => ({}));
+    if (!resp.ok) throw new Error(d.error || 'Could not save');
+    loadNeeds();
+  } catch (err) {
+    b.disabled = false; b.textContent = 'I added them';
+    alert(err.message);
+  }
+});
 
 // Credit customers: the overdue ones with the most money owed first, three on Home until
 // "All customers" is tapped.
