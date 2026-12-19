@@ -27,9 +27,11 @@ function needsList(script, rows, now = Date.now()) {
     const to = shopName(d.shop);
     if (d.problem === 'byhand') {
       const sizes = String(d.status).split('add by hand:')[1] || '';
-      out.push({ kind: 'delivery', at: d.done, title: `Delivery to ${to}: some sizes need adding by hand`,
-        detail: `Order ${d.orderId}, done ${fmtWhen(d.done)}.${sizes ? ' Sizes:' + sizes : ''}`,
-        what: `Add these sizes to ${to} in Loyverse (Back Office → Items).` });
+      const none = /^Nothing added/.test(String(d.status));
+      out.push({ kind: 'delivery', at: d.done, orderId: d.orderId, action: 'byhand',
+        title: none ? `Delivery to ${to} did not reach Loyverse: items not found there` : `Delivery to ${to}: some sizes need adding by hand`,
+        detail: `Order ${d.orderId}${none ? ` (${pcs(d.pcs)})` : ''}, done ${fmtWhen(d.done)}.${sizes ? ' Sizes:' + sizes : ''}`,
+        what: `Loyverse has no such colour/size for these items. Add them to ${to} in Loyverse (Back Office → Items), then tap "I added them".` });
       continue;
     }
     out.push({ kind: 'delivery', at: d.done,

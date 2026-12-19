@@ -191,7 +191,9 @@ test('Apps Script ownerNeedsYou: owner only; lists stuck/failed deliveries and m
       order('D', d(60), 'To add'),
       order('E', d(60), 'Added 12/12 14:00 · 4 pcs'),          // fine
       order('F', d(60), 'Added 12/12 14:00 · 3 pcs · not in Loyverse, add by hand: X ×1'),
-      order('G', d(60 * 24 * 5), 'Added 07/12 · 3 pcs · not in Loyverse, add by hand: Y ×1'),   // older than 3 days
+      order('G', d(60 * 24 * 25), 'Added 17/11 · 3 pcs · not in Loyverse, add by hand: Y ×1'),  // old: still listed until done
+      order('I', d(60 * 24 * 25), 'Nothing added 23/11 12:38 · 0 pcs · not in Loyverse, add by hand: FD9042 ×2'),
+      order('J', d(60 * 24 * 25), 'Added 17/11 · 3 pcs · not in Loyverse, add by hand: Y ×1 · added by hand 19/12 19:00'),
       order('H', d(60), 'Add by hand', 'Bicasso Nana'),         // old Nana orders: not ours to list
     ]),
     'Shop Transfers': sheet([['Transfer ID'],
@@ -209,7 +211,7 @@ test('Apps Script ownerNeedsYou: owner only; lists stuck/failed deliveries and m
   assert.equal(ctx.ownerNeedsYou({ auth: 'pal-pass' }, NOW).success, false, 'Palladium can not read it');
   const r = JSON.parse(JSON.stringify(ctx.ownerNeedsYou({ auth: 'owner-pass' }, NOW)));
   assert.equal(r.success, true);
-  assert.deepEqual(r.deliveries.map((x) => x.orderId + ':' + x.problem), ['A:failed', 'B:stuck', 'D:stuck', 'F:byhand']);
+  assert.deepEqual(r.deliveries.map((x) => x.orderId + ':' + x.problem), ['A:failed', 'B:stuck', 'D:stuck', 'F:byhand', 'G:byhand', 'I:byhand']);
   assert.deepEqual(r.transfers.map((x) => x.id + ':' + x.problem), ['T1:stuck', 'T3:failed']);
   assert.equal(r.sales.length, 1);
   assert.equal(r.sales[0].ref, 'PSabc123');
@@ -227,4 +229,54 @@ test('sheet health: warns on a changed region, a non-Bangkok time zone and Maste
   assert.deepEqual(all.map((x) => x.title), ['Finance sheet region was changed', 'Finance sheet time zone is not Bangkok', 'Master Entry fills up in about 11 days']);
   assert.match(all[0].what, /United States/);
   assert.equal(sheetHealth(null, { rows: rows(10), nextRow: 5011, lastRow: 5010 }, now)[0].title, 'Master Entry is full');
+});
+
+// 19 Dec 2026: FD9042 (23 Nov) had no colours/sizes in Loyverse, so none of its 29 pieces were
+// added; the sheet said "Added · 0 pcs" and the warning only lasted 3 days. Now it says
+// "Nothing added", stays on Needs you until the owner taps "I added them".
+test('needs list: a delivery with nothing added says so, and offers "I added them"', () => {
+  const items = needsList({ deliveries: [
+    { orderId: 'ORD-261123-6435', shop: 'Burmelin', done: ago(60), pcs: 29, status: 'Nothing added 23/11 12:38 · 0 pcs · not in Loyverse, add by hand: FD9042 · Colour 3 · Size 48 ×2', problem: 'byhand' },
+  ], transfers: [], sales: [] }, [], NOW);
+  assert.equal(items[0].title, 'Delivery to Burmelin did not reach Loyverse: items not found there');
+  assert.match(items[0].detail, /29 pcs/);
+  assert.match(items[0].detail, /FD9042 · Colour 3 · Size 48 ×2/);
+  assert.equal(items[0].action, 'byhand');
+  assert.equal(items[0].orderId, 'ORD-261123-6435');
+  assert.match(items[0].what, /I added them/);
+});
+
+function orderSheet(rows) {
+  return {
+    rows,
+    getLastRow: () => rows.length,
+    getLastColumn: () => 14,
+    getRange: (r, c, nr = 1, nc = 1) => ({
+      getValues: () => rows.slice(r - 1, r - 1 + nr).map((row) => Array.from({ length: nc }, (_, j) => row[c - 1 + j] ?? '')),
+      getValue: () => (rows[r - 1] || [])[c - 1] ?? '',
+      setValue(v) { rows[r - 1][c - 1] = v; return this; },
+      setFontWeight() { return this; },
+      setBackground() { return this; },
+    }),
+  };
+}
+
+test('Apps Script ownerByHandDone: owner only; marks the order once', () => {
+  const lv = 'Nothing added 23/11 12:38 · 0 pcs · not in Loyverse, add by hand: FD9042 ×2';
+  const tab = orderSheet([
+    ['Order ID', 'Date', 'Customer', '', '', '', 'Items', 'Qty', 'Status', '', 'Completed', 'Type', 'Shop', 'Loyverse'],
+    ['ORD-1', '', 'Burmelin', '', '', '', '[]', 2, 'Completed', '', '', 'store', 'Burmelin', lv],
+    ['ORD-2', '', 'Burmelin', '', '', '', '[]', 2, 'Completed', '', '', 'store', 'Burmelin', 'Added 21/11 · 2 pcs'],
+  ]);
+  const ctx = loadScript({ Orders: tab });
+  ctx.SpreadsheetApp.flush = () => {};
+  ctx.Utilities.formatDate = () => '19/12 19:00';
+  assert.equal(ctx.ownerByHandDone({ auth: 'pal-pass' }, 'ORD-1').success, false, 'Palladium can not');
+  assert.equal(tab.rows[1][13], lv);
+  const r = ctx.ownerByHandDone({ auth: 'owner-pass' }, 'ORD-1');
+  assert.equal(r.success, true);
+  assert.equal(tab.rows[1][13], lv + ' · added by hand 19/12 19:00');
+  assert.equal(ctx.ownerByHandDone({ auth: 'owner-pass' }, 'ORD-1').already, true, 'second tap changes nothing');
+  assert.equal(tab.rows[1][13], lv + ' · added by hand 19/12 19:00');
+  assert.equal(ctx.ownerByHandDone({ auth: 'owner-pass' }, 'ORD-2').success, false, 'nothing to add by hand');
 });

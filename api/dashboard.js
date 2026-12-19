@@ -41,6 +41,23 @@ async function needsYou(req, res) {
   }
 }
 
+// POST /api/dashboard?byhand=1 { orderId } — the owner added a delivery's missing sizes to
+// Loyverse by hand; the order is marked so "Needs you" stops showing it. The Board can't
+// (checkPin lets the Board through for GET only).
+async function byHandDone(req, res) {
+  const orderId = String((req.body && req.body.orderId) || '').trim();
+  if (!orderId) return res.status(400).json({ error: 'orderId is missing' });
+  if (MOCK) return res.json({ success: true, mock: true });
+  try {
+    const r = await askScript('ownerByHandDone', { token: String(req.headers['x-owner-token'] || '').trim(), orderId });
+    if (!r || r.success !== true) return res.status(400).json({ error: (r && r.error) || 'Could not save' });
+    return res.json(r);
+  } catch (err) {
+    console.error(err);
+    return res.status(500).json({ error: 'Could not save: ' + err.message });
+  }
+}
+
 // Days without a payment before a credit customer shows as overdue. Accounts kept at a
 // shop other than Palladium (Nana's neighbour-card account) are settled weekly, not monthly.
 const overdueDays = (shop) => (shop && shop !== 'Palladium' ? 7 : 30);
@@ -48,6 +65,7 @@ const overdueDays = (shop) => (shop && shop !== 'Palladium' ? 7 : 30);
 module.exports = async function handler(req, res) {
   if (!(await checkPin(req, res, { boardMayRead: true }))) return;
 
+  if (req.query && req.query.byhand && req.method === 'POST') return byHandDone(req, res);
   if (req.query && req.query.needs) return needsYou(req, res);
   if (MOCK) return res.json(mockData());
 

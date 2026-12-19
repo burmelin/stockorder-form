@@ -594,3 +594,4 @@ a.save-btn, a.ghost-btn { display: block; text-align: center; text-decoration: n
   margin: 0 0 12px; padding: 8px 12px; text-align: center; font-size: var(--fs-m);
   background: var(--good-bg); color: var(--good); border-radius: var(--r-ctl);
 }
+.needs-btn { margin-top: 8px; width: auto; padding: 8px 14px; }
