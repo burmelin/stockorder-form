@@ -90,7 +90,8 @@ async function approve(req, res, ownerToken, id) {
     const shop = await readShop(key);
     const plan = planRecount(shop.idx, shop.levels, claim.lines || [], shop.storeId);
     if (plan.problems.length) throw new Error(plan.problems.slice(0, 5).join('; ') + (plan.problems.length > 5 ? ` (+${plan.problems.length - 5} more)` : ''));
-    if (plan.updates.length) await lvPost('/inventory', { inventory_levels: plan.updates }, shop.t);
+    // Loyverse takes up to 100 stock levels a request (a big recount is sent in parts)
+    for (let i = 0; i < plan.updates.length; i += 100) await lvPost('/inventory', { inventory_levels: plan.updates.slice(i, i + 100) }, shop.t);
     result = { ok: true, up: plan.up, down: plan.down, sizes: plan.sizes };
   } catch (err) {
     console.error(err);

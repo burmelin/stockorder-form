@@ -962,7 +962,7 @@ function transferList(b) {
 //   To count / Counted / Failed -> Closed (no change), or back to To count (count again)
 var SRC_SHEET = 'Shop Recounts';
 var SRC_HEADERS = ['Recount ID', 'Asked', 'Shop', 'Items', 'Owner note', 'Counted', 'Counted by', 'Status', 'Result'];
-var SRC_MAX_LINES = 80;
+var SRC_MAX_LINES = 250;   // 13 colours x 12 sizes is about 160 (owner's list, 20 Dec 2026)
 var SRC_SHOPS = ['Burmelin', 'Nana'];
 
 function srcSheet(ss, create) {
@@ -1024,6 +1024,18 @@ function ownerRecountStart(b, recountId, shop, lines, note) {
   try {
     var sh = srcSheet(SpreadsheetApp.getActiveSpreadsheet(), true);
     if (srcFind(sh, id)) return { success: true, already: true, recountId: id };
+    // A size may be in only one open recount per shop: approving two counts of the same size would
+    // change Loyverse twice
+    var open = {}, clash = [];
+    if (sh.getLastRow() >= 2) {
+      sh.getRange(2, 1, sh.getLastRow() - 1, SRC_HEADERS.length).getValues().forEach(function(row, i) {
+        var o = srcRowObj(row, i + 2);
+        if (o.shop !== shop || ['To count', 'Counted', 'Approving', 'Failed'].indexOf(o.status) === -1) return;
+        o.items.forEach(function(l) { open[srcLabel(l).toUpperCase()] = 1; });
+      });
+    }
+    clean.forEach(function(l) { if (open[srcLabel(l).toUpperCase()]) clash.push(srcLabel(l)); });
+    if (clash.length) return { success: false, clash: clash, error: clash.length + ' size' + (clash.length === 1 ? ' is' : 's are') + ' already in an open recount for ' + shop + ' (' + clash.slice(0, 3).join(', ') + (clash.length > 3 ? ', …' : '') + '). Close that recount first, or remove them here.' };
     var row = sh.getLastRow() + 1;
     sh.getRange(row, 1, 1, SRC_HEADERS.length).setValues([[id, new Date(), shop, JSON.stringify(clean), note, '', '', 'To count', '']]);
     sh.getRange(row, 2).setNumberFormat(DATE_FMT);

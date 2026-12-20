@@ -236,3 +236,21 @@ test('POST /api/shop-stock { recount }: shop counts blind, owner approves once, 
     assert.equal((await call(shop, { action: 'approve', id: 'SR-e2e-01' })).code, 401, 'a shop cannot approve');
   } finally { global.fetch = realFetch; }
 });
+
+test('a size can be in only one open recount per shop (else Loyverse would change twice)', () => {
+  const ctx = load({});
+  assert.equal(ctx.ownerRecountStart(OWNER, 'SR-over-01', 'Burmelin', PICK, '').success, true);
+  const r = ctx.ownerRecountStart(OWNER, 'SR-over-02', 'Burmelin', [{ pid: 'B152', col: '30', sz: '58' }, { pid: 'B152', col: '30', sz: '60' }], '');
+  assert.equal(r.success, false);
+  assert.match(r.error, /1 size is already in an open recount for Burmelin/);
+  assert.equal(ctx.ownerRecountStart(OWNER, 'SR-over-03', 'Nana', PICK, '').success, true, 'another shop is fine');
+  ctx.ownerRecountClose(OWNER, 'SR-over-01', false);
+  assert.equal(ctx.ownerRecountStart(OWNER, 'SR-over-04', 'Burmelin', PICK, '').success, true, 'after closing it, yes');
+});
+
+test('a recount of up to 250 sizes is taken', () => {
+  const ctx = load({});
+  const many = Array.from({ length: 160 }, (_, i) => ({ pid: 'F1165', col: String(i % 13), sz: String(29 + Math.floor(i / 13)) }));
+  assert.equal(ctx.ownerRecountStart(OWNER, 'SR-big-001', 'Burmelin', many, '').lines, 160);
+  assert.match(ctx.ownerRecountStart(OWNER, 'SR-big-002', 'Nana', many.concat(Array.from({ length: 91 }, (_, i) => ({ pid: 'X', col: '1', sz: String(i) }))), '').error, /At most 250/);
+});
