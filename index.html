@@ -2681,13 +2681,13 @@ function renderRecountTab() {
       if (CURRENT_PANEL === 'mystore' && CURRENT_TAB === 'recount') renderRecountTab();
     }).leaveStaffList();
   }
-  if (!SRC.length) { body.innerHTML = '<div class="sp-empty">No recount asked. The owner will ask when one is needed.</div>'; return; }
+  if (!SRC.length) { body.innerHTML = '<div class="sp-empty">No recount to do right now.</div>'; return; }
   body.innerHTML = SRC.map(function(r) {
     var when = String(r.asked || '').replace(/\/\d{4}/, '');
     var h = '<div class="snd-bag src-card"><h3>Recount asked ' + lvEsc(when) + '<span>' + srcCodeCount(r.items) + '</span></h3>'
       + (r.note ? '<div class="src-note">' + lvEsc(r.note) + '</div>' : '');
     if (r.status === 'Counted') {
-      return h + '<div class="snd-check">✓ Sent ' + lvEsc(String(r.counted || '').replace(/\/\d{4}/, '')) + ' by ' + lvEsc(r.by) + '. Waiting for the owner to check it.</div>'
+      return h + '<div class="snd-check">✓ Sent ' + lvEsc(String(r.counted || '').replace(/\/\d{4}/, '')) + ' by ' + lvEsc(r.by) + '. Waiting to be checked.</div>'
         + srcGroupsHtml(r.items, function(l) { return '<div class="snd-line"><span class="w">' + srcSizeLabel(l) + '</span><b class="n">' + (l.now != null ? l.now : '–') + '</b></div>'; }) + '</div>';
     }
     var d = srcDraft(r.id), busy = !!SRC_BUSY[r.id];
@@ -2701,7 +2701,7 @@ function renderRecountTab() {
     var names = SRC_NAMES || [];
     h += '<label class="src-who">Who counted?<select onchange="srcWho(\'' + r.id + '\',this.value)"' + (busy ? ' disabled' : '') + '><option value="">Choose your name</option>'
       + names.map(function(n) { return '<option' + (n === d.by ? ' selected' : '') + '>' + lvEsc(n) + '</option>'; }).join('') + '</select></label>';
-    h += '<button class="btn-submit" style="margin-top:10px" onclick="srcSend(\'' + r.id + '\')"' + (busy ? ' disabled>Sending…' : '>Send count to owner') + '</button>';
+    h += '<button class="btn-submit" style="margin-top:10px" onclick="srcSend(\'' + r.id + '\')"' + (busy ? ' disabled>Sending…' : '>Send count') + '</button>';
     if (d.msg) h += '<div class="snd-msg' + (d.err ? ' err' : '') + '">' + d.msg + '</div>';
     return h + '</div>';
   }).join('');
@@ -2732,7 +2732,7 @@ function srcSend(id) {
       if (x.code === 401 && j.needLogin) { showToast('Your login has expired — please log in again'); appLogout(); return; }
       if (x.ok && j.success) {
         try { localStorage.removeItem('bm_cache_src_' + id); } catch (e) {}
-        showToast('✓ Count sent to the owner');
+        showToast('✓ Count sent');
         SRC = SRC.map(function(x) { return x.id === id ? Object.assign({}, x, { status: 'Counted', by: d.by, counted: 'just now', items: x.items.map(function(l, i) { return Object.assign({}, l, { now: counts[i] }); }) }) : x; });
         renderRecountTab(); srcLoad();
         return;
