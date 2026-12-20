@@ -320,6 +320,12 @@ function handleApi(action, params, body) {
     case 'transferClaim':        out = transferClaim(body, body.transferId, body.lines); break;
     case 'transferResult':       out = transferResult(body, body.transferId, body.result); break;
     case 'transferList':         out = transferList(body); break;
+    case 'recountList':          out = recountList(body); break;
+    case 'recountSubmit':        out = recountSubmit(body, body.recountId, body.lines, body.countedBy); break;
+    case 'ownerRecountStart':    out = ownerRecountStart(body, body.recountId, body.shop, body.lines, body.note); break;
+    case 'ownerRecountClaim':    out = ownerRecountClaim(body, body.recountId); break;
+    case 'ownerRecountResult':   out = ownerRecountResult(body, body.recountId, body.result); break;
+    case 'ownerRecountClose':    out = ownerRecountClose(body, body.recountId, body.again); break;
     case 'ownerNeedsYou':        out = ownerNeedsYou(body); break;
     case 'ownerByHandDone':      out = ownerByHandDone(body, body.orderId); break;
     // Finance Refresh (owner token): take paid website orders off Palladium stock right away
@@ -942,6 +948,206 @@ function transferList(b) {
     }
   }
   return { success: true, shop: shop, transfers: out };
+}
+
+// ─── SHOP RECOUNT (Burmelin / Nana, asked by the owner) ────────
+// Since 20 Dec 2026 a shop recount happens only when the owner asks for one. The owner (Office →
+// Stock) picks the sizes to count; the shop's staff see only those, under My Store → Recount, and
+// type what is on the shelf. They don't see the Loyverse number (a blind count is a true count).
+// The Vercel server notes what Loyverse showed at the moment the count was sent ("was"). The owner
+// sees Loyverse / counted / difference and Approves (Loyverse changes by the difference, so a sale
+// or delivery after the count is kept), asks for a count again, or closes it with no change.
+// One row per recount in the "Shop Recounts" tab:
+//   To count -> Counted -> Approving -> Approved   (or Failed, which the owner can approve again)
+//   To count / Counted / Failed -> Closed (no change), or back to To count (count again)
+var SRC_SHEET = 'Shop Recounts';
+var SRC_HEADERS = ['Recount ID', 'Asked', 'Shop', 'Items', 'Owner note', 'Counted', 'Counted by', 'Status', 'Result'];
+var SRC_MAX_LINES = 80;
+var SRC_SHOPS = ['Burmelin', 'Nana'];
+
+function srcSheet(ss, create) {
+  var sh = ss.getSheetByName(SRC_SHEET);
+  if (!sh && create) {
+    sh = ss.insertSheet(SRC_SHEET);
+    sh.getRange(1, 1, 1, SRC_HEADERS.length).setValues([SRC_HEADERS]).setFontWeight('bold');
+    sh.setFrozenRows(1);
+  }
+  return sh;
+}
+function srcLabel(l) { return l.name ? l.name : l.pid + ' · Colour ' + l.col + ' · Size ' + l.sz; }
+// Lines the owner picked: { pid, col, sz } (sizes) or { name } (total-only item), each once
+function srcLines(lines) {
+  var cut = function(v) { return String(v == null ? '' : v).trim().slice(0, 60); };
+  var seen = {}, out = [];
+  (Array.isArray(lines) ? lines : []).forEach(function(l) {
+    if (!l) return;
+    var pid = cut(l.pid), col = cut(l.col), sz = cut(l.sz), name = cut(l.name);
+    var line = pid && sz ? { pid: pid, col: col, sz: sz } : name ? { name: name } : null;
+    if (!line) return;
+    var k = srcLabel(line).toUpperCase();
+    if (seen[k]) return;
+    seen[k] = 1; out.push(line);
+  });
+  return out;
+}
+function srcRowObj(r, row) {
+  var items = [];
+  try { items = JSON.parse(r[3] || '[]'); } catch (e) {}
+  return { row: row, id: String(r[0]), asked: cellDateText(r[1]), shop: String(r[2]), items: items, note: String(r[4] || ''),
+           counted: cellDateText(r[5]), by: String(r[6] || ''), status: String(r[7] || ''), result: String(r[8] || '') };
+}
+function srcFind(sh, id) {
+  if (!sh || sh.getLastRow() < 2) return null;
+  var data = sh.getRange(2, 1, sh.getLastRow() - 1, SRC_HEADERS.length).getValues();
+  for (var i = data.length - 1; i >= 0; i--) if (String(data[i][0]) === String(id)) return srcRowObj(data[i], i + 2);
+  return null;
+}
+function srcLock() {
+  var lock = LockService.getScriptLock();
+  try { lock.waitLock(25000); } catch (e) { return null; }
+  return lock;
+}
+var SRC_BUSY = { success: false, error: 'Server busy — please try again.' };
+var SRC_OWNER = { success: false, error: 'Owner login required.', needLogin: true };
+
+// The owner asks a shop to count some sizes. Sending the same id again (a retry) adds nothing.
+function ownerRecountStart(b, recountId, shop, lines, note) {
+  if (!b || !isOwner(b.auth)) return SRC_OWNER;
+  var id = String(recountId || '').trim();
+  if (!/^SR-[A-Za-z0-9-]{4,30}$/.test(id)) return { success: false, error: 'The recount has no id. Reload the page.' };
+  if (SRC_SHOPS.indexOf(shop) === -1) return { success: false, error: 'Choose Burmelin or Nana.' };
+  var clean = srcLines(lines);
+  if (!clean.length) return { success: false, error: 'Choose at least one size to count.' };
+  if (clean.length > SRC_MAX_LINES) return { success: false, error: 'At most ' + SRC_MAX_LINES + ' sizes in one recount.' };
+  note = String(note || '').replace(/\s+/g, ' ').trim().slice(0, 200);
+  var lock = srcLock(); if (!lock) return SRC_BUSY;
+  try {
+    var sh = srcSheet(SpreadsheetApp.getActiveSpreadsheet(), true);
+    if (srcFind(sh, id)) return { success: true, already: true, recountId: id };
+    var row = sh.getLastRow() + 1;
+    sh.getRange(row, 1, 1, SRC_HEADERS.length).setValues([[id, new Date(), shop, JSON.stringify(clean), note, '', '', 'To count', '']]);
+    sh.getRange(row, 2).setNumberFormat(DATE_FMT);
+    SpreadsheetApp.flush();
+    return { success: true, recountId: id, lines: clean.length };
+  } finally { lock.releaseLock(); }
+}
+
+// Office (owner or Board): the last 40 recounts. A shop: its recounts still to count or waiting
+// for the owner, without the Loyverse numbers.
+function recountList(b) {
+  var office = isOfficeViewer(b), shop = office ? '' : transferShop(b);
+  if (!office && !shop) return { success: false, error: 'Please log out and log in again.', needLogin: true };
+  var sh = srcSheet(SpreadsheetApp.getActiveSpreadsheet(), false), out = [];
+  if (sh && sh.getLastRow() >= 2) {
+    var n = sh.getLastRow() - 1, start = Math.max(0, n - 400);
+    var data = sh.getRange(2 + start, 1, n - start, SRC_HEADERS.length).getValues();
+    for (var i = data.length - 1; i >= 0 && out.length < 40; i--) {
+      var r = srcRowObj(data[i], start + i + 2);
+      delete r.row;
+      if (!office) {
+        if (r.shop !== shop || (r.status !== 'To count' && r.status !== 'Counted')) continue;
+        r.items = r.items.map(function(l) { var x = l.name ? { name: l.name } : { pid: l.pid, col: l.col, sz: l.sz }; if (l.now != null) x.now = l.now; return x; });
+        r.result = '';
+      }
+      out.push(r);
+    }
+  }
+  return { success: true, shop: shop, recounts: out };
+}
+
+// A shop sends its count (through the Vercel server, which adds "was" = Loyverse at that moment).
+// lines: the recount's lines in the same order, each with { was, now }.
+function recountSubmit(b, recountId, lines, countedBy) {
+  var shop = transferShop(b);
+  if (!shop) return { success: false, error: 'Only the Burmelin and Nana logins can send a count.' };
+  countedBy = String(countedBy || '').replace(/\s+/g, ' ').trim().slice(0, 40);
+  if (!countedBy) return { success: false, error: 'Choose who counted.' };
+  var lock = srcLock(); if (!lock) return SRC_BUSY;
+  try {
+    var sh = srcSheet(SpreadsheetApp.getActiveSpreadsheet(), false);
+    var r = srcFind(sh, recountId);
+    if (!r || r.shop !== shop) return { success: false, error: 'This recount is not for ' + shop + '.' };
+    if (r.status === 'Counted' || r.status === 'Approving' || r.status === 'Approved') return { success: true, already: true, status: r.status };
+    if (r.status !== 'To count') return { success: false, error: 'The owner has closed this recount.' };
+    lines = Array.isArray(lines) ? lines : [];
+    if (lines.length !== r.items.length) return { success: false, error: 'The list changed. Close the app and open it again.' };
+    var bad = '';
+    var merged = r.items.map(function(l, i) {
+      var x = lines[i] || {}, now = Number(x.now), was = Number(x.was);
+      if (srcLabel(x).toUpperCase() !== srcLabel(l).toUpperCase()) bad = 'The list changed. Close the app and open it again.';
+      else if (!(now >= 0 && now <= 9999 && Math.floor(now) === now)) bad = 'Type a whole number (0 or more) for every size.';
+      else if (!(Math.floor(was) === was)) bad = 'Could not read Loyverse. Please try again.';
+      var out = l.name ? { name: l.name } : { pid: l.pid, col: l.col, sz: l.sz };
+      out.was = was; out.now = now;
+      if (x.missing) out.missing = true;
+      return out;
+    });
+    if (bad) return { success: false, error: bad };
+    sh.getRange(r.row, 4).setValue(JSON.stringify(merged));
+    writeStamp(sh.getRange(r.row, 6), new Date());
+    sh.getRange(r.row, 7).setValue(countedBy + ' (' + b.authStore + ' login)');
+    sh.getRange(r.row, 8).setValue('Counted');
+    SpreadsheetApp.flush();
+    return { success: true, status: 'Counted' };
+  } finally { lock.releaseLock(); }
+}
+
+// Approve, step 1: the owner claims the recount so it can't be applied twice.
+function ownerRecountClaim(b, recountId) {
+  if (!b || !isOwner(b.auth)) return SRC_OWNER;
+  var lock = srcLock(); if (!lock) return SRC_BUSY;
+  try {
+    var sh = srcSheet(SpreadsheetApp.getActiveSpreadsheet(), false);
+    var r = srcFind(sh, recountId);
+    if (!r) return { success: false, error: 'Recount not found: ' + recountId };
+    if (r.status === 'Approved') return { success: false, already: true, status: r.status, result: r.result, error: 'Already approved (' + r.result + ').' };
+    if (r.status === 'Approving') return { success: false, busy: true, status: r.status, error: 'Already being approved (' + r.result + '). If it stays like this, check ' + r.shop + ' in Loyverse.' };
+    if (r.status !== 'Counted' && r.status !== 'Failed') return { success: false, error: 'This recount can\'t be approved (' + r.status + ').' };
+    sh.getRange(r.row, 8).setValue('Approving');
+    sh.getRange(r.row, 9).setValue('Approving ' + loyverseStamp());
+    SpreadsheetApp.flush();
+    return { success: true, recountId: r.id, shop: r.shop, lines: r.items };
+  } finally { lock.releaseLock(); }
+}
+// Approve, step 2: how it went. result: { ok: true, up, down, sizes } or { ok: false, error }
+function ownerRecountResult(b, recountId, result) {
+  if (!b || !isOwner(b.auth)) return SRC_OWNER;
+  result = result || {};
+  var lock = srcLock(); if (!lock) return SRC_BUSY;
+  try {
+    var sh = srcSheet(SpreadsheetApp.getActiveSpreadsheet(), false);
+    var r = srcFind(sh, recountId);
+    if (!r) return { success: false, error: 'Recount not found: ' + recountId };
+    if (r.status !== 'Approving') return { success: false, error: 'This recount is not being approved (' + r.status + ').' };
+    var status = result.ok ? 'Approved' : 'Failed';
+    var text = result.ok
+      ? 'Approved ' + loyverseStamp() + ' · ' + (parseInt(result.sizes, 10) || 0) + ' sizes changed · +' + (parseInt(result.up, 10) || 0) + ' / −' + (parseInt(result.down, 10) || 0) + ' pcs'
+      : 'Failed: ' + String(result.error || 'unknown error').slice(0, 300);
+    sh.getRange(r.row, 8).setValue(status);
+    sh.getRange(r.row, 9).setValue(text);
+    SpreadsheetApp.flush();
+    return { success: true, status: status, result: text };
+  } finally { lock.releaseLock(); }
+}
+// The owner closes a recount with no change, or (again = true) asks the shop to count it again.
+function ownerRecountClose(b, recountId, again) {
+  if (!b || !isOwner(b.auth)) return SRC_OWNER;
+  var lock = srcLock(); if (!lock) return SRC_BUSY;
+  try {
+    var sh = srcSheet(SpreadsheetApp.getActiveSpreadsheet(), false);
+    var r = srcFind(sh, recountId);
+    if (!r) return { success: false, error: 'Recount not found: ' + recountId };
+    if (['To count', 'Counted', 'Failed'].indexOf(r.status) === -1) return { success: false, error: 'This recount is ' + r.status + ' and can\'t be changed.' };
+    if (again) {
+      var fresh = r.items.map(function(l) { return l.name ? { name: l.name } : { pid: l.pid, col: l.col, sz: l.sz }; });
+      sh.getRange(r.row, 4).setValue(JSON.stringify(fresh));
+      sh.getRange(r.row, 6, 1, 4).setValues([['', '', 'To count', 'Count again asked ' + loyverseStamp() + (r.counted ? ' (last count ' + r.counted + ' by ' + r.by + ')' : '')]]);
+    } else {
+      sh.getRange(r.row, 8, 1, 2).setValues([['Closed', 'Closed with no change ' + loyverseStamp()]]);
+    }
+    SpreadsheetApp.flush();
+    return { success: true, status: again ? 'To count' : 'Closed' };
+  } finally { lock.releaseLock(); }
 }
 
 // The owner added a delivery's missing sizes to Loyverse by hand: note it on the order, so the

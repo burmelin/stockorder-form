@@ -80,6 +80,11 @@ button,input,select,textarea{font-family:inherit}
 .snd-check{background:var(--sunk);border-radius:10px;padding:10px 12px;margin-top:10px;font-size:.84rem;line-height:1.45}
 .snd-msg{margin-top:8px;font-size:.84rem;line-height:1.4;color:var(--ink)}
 .snd-msg.err{color:var(--bad)}
+.src-badge{display:inline-block;min-width:18px;padding:1px 6px;margin-left:4px;border-radius:999px;background:var(--blue);color:#fff;font-size:.72rem;font-weight:700}
+.src-note{font-size:.84rem;margin:0 0 8px;padding:8px 10px;background:var(--sunk);border-radius:8px}
+.snd-line input.src-num{flex:0 0 80px;width:80px;margin:0;padding:9px 8px;border:1.5px solid var(--line);border-radius:8px;font-size:1.05rem;text-align:center;font-family:inherit;background:var(--linen)}
+.src-who{display:block;margin-top:12px;font-size:.84rem;font-weight:600}
+.src-who select{display:block;width:100%;margin-top:6px;padding:11px 12px;border:1.5px solid var(--line);border-radius:8px;font-size:1rem;background:var(--linen);font-family:inherit}
 .snd-row2{display:flex;gap:8px;margin-top:10px}
 .snd-row2 .btn-submit{margin-top:0}
 .snd-back{flex:0 0 32%;padding:15px 6px;border-radius:8px;border:1px solid var(--line);background:#fff;font-weight:700;font-size:.95rem;color:var(--ink);cursor:pointer}
@@ -740,6 +745,7 @@ tbody tr:last-child td{border-bottom:none}
           <button class="mstab active" id="sp-tab-mystock" onclick="switchStoreTab('mystock')">Stock</button>
           <button class="mstab" id="sp-tab-sold" onclick="switchStoreTab('sold')">Sold (7 days)</button>
           <button class="mstab" id="sp-tab-send" onclick="switchStoreTab('send')">Send</button>
+          <button class="mstab" id="sp-tab-recount" onclick="switchStoreTab('recount')" hidden>Recount</button>
         </div>
         <div id="pal-order-filter-tabs">
           <button class="pal-filter-tab active" data-pf="all" onclick="palFilterOrders('all')">All <span id="pal-cnt-all">0</span></button>
@@ -1303,8 +1309,8 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') {
   // Only reads and repeat-safe writes may be auto-retried; a retried write could apply twice
   // Writes get longer before giving up: a false 'connection error' while the server is still working leads to re-taps
   var WRITES = { ownerSaveStaff:1, ownerDeleteStaff:1, leaveSignIn:1, leaveRequest:1, leaveCancel:1, ownerDecideLeave:1, ownerAddLeave:1, ownerEditLeave:1, ownerRemoveLeave:1, submitOrder:1, sendInvoice:1, deleteOrder:1, editOrderItems:1, markDone:1, palladiumSell:1, palladiumRecount:1, palladiumAddItem:1, generateMasterSheet:1 };
-  var RETRY_OK = { transferList:1, verifyOwner:1, leaveStaffList:1, leaveMine:1, ownerLeave:1, getInventory:1, getAllRetailStock:1, getStockHistory:1, getSalesReport:1, palladiumCounters:1, palladiumRecount:1, palladiumAddItem:1, getOrders:1, getStoreStock:1, getStoreBundle:1, verifyRetailStore:1, getSalesToday:1, palladiumSell:1, markDone:1, submitOrder:1 };
-  var POST_ARGS = { transferList:[], ownerSaveStaff:['staff'], ownerDeleteStaff:['id'], verifyOwner:['password'], leaveStaffList:[], leaveSignIn:['staffId','pin'], leaveMine:['staffToken'], leaveRequest:['staffToken','type','dates','reason','half'], leaveCancel:['staffToken','requestId'], ownerLeave:[], ownerDecideLeave:['requestId','decision','note'], ownerAddLeave:['staffId','type','dates','reason','half'], ownerEditLeave:['requestId','staffId','type','dates','reason','half'], ownerRemoveLeave:['requestId'], getInventory:[], getAllRetailStock:[], getStockHistory:['store','productId'], getSalesReport:['days'], getOrders:['password'], submitOrder:['order'], sendInvoice:['orderId','password'], deleteOrder:['orderId','password'], editOrderItems:['orderId','newItems','password'], markDone:['orderId','password'], verifyRetailStore:['storeName','password','withData'], getStoreBundle:['storeName'], getStoreStock:['storeName'], palladiumSell:['items','saleId'], palladiumCounters:[], palladiumRecount:['lines','reason','note','countedBy','recountId'], palladiumAddItem:['pid','name','lines','note','countedBy','addId'], getSalesToday:['storeName'], generateMasterSheet:['password','targets','retail'] };
+  var RETRY_OK = { transferList:1, recountList:1, verifyOwner:1, leaveStaffList:1, leaveMine:1, ownerLeave:1, getInventory:1, getAllRetailStock:1, getStockHistory:1, getSalesReport:1, palladiumCounters:1, palladiumRecount:1, palladiumAddItem:1, getOrders:1, getStoreStock:1, getStoreBundle:1, verifyRetailStore:1, getSalesToday:1, palladiumSell:1, markDone:1, submitOrder:1 };
+  var POST_ARGS = { transferList:[], recountList:[], ownerSaveStaff:['staff'], ownerDeleteStaff:['id'], verifyOwner:['password'], leaveStaffList:[], leaveSignIn:['staffId','pin'], leaveMine:['staffToken'], leaveRequest:['staffToken','type','dates','reason','half'], leaveCancel:['staffToken','requestId'], ownerLeave:[], ownerDecideLeave:['requestId','decision','note'], ownerAddLeave:['staffId','type','dates','reason','half'], ownerEditLeave:['requestId','staffId','type','dates','reason','half'], ownerRemoveLeave:['requestId'], getInventory:[], getAllRetailStock:[], getStockHistory:['store','productId'], getSalesReport:['days'], getOrders:['password'], submitOrder:['order'], sendInvoice:['orderId','password'], deleteOrder:['orderId','password'], editOrderItems:['orderId','newItems','password'], markDone:['orderId','password'], verifyRetailStore:['storeName','password','withData'], getStoreBundle:['storeName'], getStoreStock:['storeName'], palladiumSell:['items','saleId'], palladiumCounters:[], palladiumRecount:['lines','reason','note','countedBy','recountId'], palladiumAddItem:['pid','name','lines','note','countedBy','addId'], getSalesToday:['storeName'], generateMasterSheet:['password','targets','retail'] };
   function makeRunner(){ var onOk=null,onErr=null; var runner={ withSuccessHandler:function(cb){onOk=cb;return runner;}, withFailureHandler:function(cb){onErr=cb;return runner;} }; function attach(name){ runner[name]=function(){ var args=arguments; function attempt(tries){ var ctrl=new AbortController(); var tid=setTimeout(function(){ctrl.abort();},WRITES[name]?45000:20000); var req; if(GET_ACTIONS[name]){ req=fetch(API_URL+'?action='+encodeURIComponent(name),{signal:ctrl.signal}); }else{ var payload={action:name}; (POST_ARGS[name]||[]).forEach(function(k,i){payload[k]=args[i];}); if(typeof SESSION_STORE!=='undefined'&&SESSION_STORE){ if(SESSION_STORE.token){ payload.token=SESSION_STORE.token; } else { payload.auth=SESSION_STORE.pass; payload.authStore=SESSION_STORE.name; } } req=fetch(API_URL,{method:'POST',body:JSON.stringify(payload),signal:ctrl.signal}); } req.then(function(r){clearTimeout(tid);if(!r.ok)throw new Error('HTTP '+r.status);return r.json();}).then(function(res){ if(res&&res._token&&typeof SESSION_STORE!=='undefined'&&SESSION_STORE){ keepToken(res._token); } if(res&&res.needLogin&&typeof SESSION_STORE!=='undefined'&&SESSION_STORE){ showToast('Your login has expired — please log in again'); appLogout(); return; } if(onOk)onOk(res);}).catch(function(err){ clearTimeout(tid); if(tries>0){ setTimeout(function(){attempt(tries-1);},1500); }else{ if(onErr)onErr(err); } }); } attempt((GET_ACTIONS[name]||RETRY_OK[name])?1:0); }; } Object.keys(GET_ACTIONS).forEach(attach); Object.keys(POST_ARGS).forEach(attach); return runner; }
   window.google=window.google||{}; window.google.script=window.google.script||{}; Object.defineProperty(window.google.script,'run',{get:makeRunner});
 })();
@@ -1689,6 +1695,7 @@ function loadStoreStock(fresh) {
     });
   }
   if (CURRENT_PANEL === 'mystore') switchStoreTab(CURRENT_TAB || 'mystock');   // saved copy, or "Reading…"
+  srcLoad();   // a recount the owner asked for shows its tab
   google.script.run
     .withSuccessHandler(function(r) { if (r && r.success) { applyStoreBundle(r); refreshStoreView(); } })
     .getStoreBundle(SESSION_STORE.name);
@@ -1742,12 +1749,13 @@ function loadAllRetail(onData, onFail, fresh) {
 // ── STORE TABS ────────────────────────────────────────────────────
 function switchStoreTab(tab) {
   CURRENT_TAB = tab;
-  ['mystock','sold','send'].forEach(function(t) {
+  ['mystock','sold','send','recount'].forEach(function(t) {
     var el = document.getElementById('sp-tab-' + t);
     if (el) el.classList.toggle('active', t === tab);
   });
   if (tab === 'sold') renderSoldTab();
   else if (tab === 'send') renderSendTab();
+  else if (tab === 'recount') renderRecountTab();
   else renderMyStock();
   updateBackBtn();
 }
@@ -2607,6 +2615,112 @@ function sendRecentHtml() {
         + (t.items || []).map(function(l) { return '<div class="snd-item"><span>' + sendLabel(l) + '</span><b>×' + l.qty + '</b></div>'; }).join('')
         + '<div class="snd-item"><span>Sent from ' + lvEsc(t.by) + '</span><span>' + lvEsc(st) + '</span></div></details>';
     }).join('');
+}
+
+// ── RECOUNT (asked by the owner, 20 Dec 2026) ─────────────────────
+// Staff can't start a recount: the owner picks sizes in the Office (Stock → Shop recount), and only
+// then does My Store show a Recount tab with those sizes. Staff type what is on the shelf; they don't
+// see the Loyverse number (a blind count). Send goes through /api/shop-stock { recount } (see
+// api/_recount.js), which notes Loyverse's number beside each count for the owner to approve.
+// Typed numbers are kept on the phone until sent, so closing the app loses nothing.
+var SRC = null;          // this shop's recounts still to count or waiting for the owner (Apps Script recountList)
+var SRC_NAMES = null;    // who can count: staff of this shop
+var SRC_BUSY = {};       // recount id -> sending
+function srcLoad() {
+  if (!SESSION_STORE || SESSION_STORE.isPalladium) return;
+  google.script.run.withSuccessHandler(function(r) {
+    if (!r || !r.success) return;
+    var same = SRC && JSON.stringify(SRC) === JSON.stringify(r.recounts || []);
+    SRC = r.recounts || [];
+    srcTabShow();
+    // redraw only when something changed, so a refresh never jumps out of a box being typed in
+    if (!same && CURRENT_PANEL === 'mystore' && CURRENT_TAB === 'recount') renderRecountTab();
+  }).recountList();
+}
+function srcTabShow() {
+  var b = document.getElementById('sp-tab-recount');
+  if (!b) return;
+  var open = (SRC || []).filter(function(x) { return x.status === 'To count'; }).length;
+  b.hidden = !(SRC && SRC.length);
+  b.innerHTML = 'Recount' + (open ? ' <span class="src-badge">' + open + '</span>' : '');
+  if (b.hidden && CURRENT_TAB === 'recount') switchStoreTab('mystock');
+}
+function srcDraft(id) { return cacheGet('src_' + id) || { counts: {}, by: '' }; }
+function srcLineLabel(l) { return l.name ? lvEsc(l.name) : '<b>' + lvEsc(l.pid) + '</b> · Colour <b>' + lvEsc(l.col) + '</b> · Size <b>' + lvEsc(l.sz) + '</b>'; }
+function renderRecountTab() {
+  if (!SESSION_STORE || SESSION_STORE.isPalladium) return;
+  var body = document.getElementById('sp-body');
+  if (!SRC) { body.innerHTML = loaderHtml('stock', 'Loading recount…'); srcLoad(); return; }
+  if (!SRC_NAMES) {
+    SRC_NAMES = [];
+    google.script.run.withSuccessHandler(function(r) {
+      if (r && r.success) SRC_NAMES = (r.staff || []).map(function(s) { return s.name; });
+      if (CURRENT_PANEL === 'mystore' && CURRENT_TAB === 'recount') renderRecountTab();
+    }).leaveStaffList();
+  }
+  if (!SRC.length) { body.innerHTML = '<div class="sp-empty">No recount asked. The owner will ask when one is needed.</div>'; return; }
+  body.innerHTML = SRC.map(function(r) {
+    var when = String(r.asked || '').replace(/\/\d{4}/, '');
+    var h = '<div class="snd-bag src-card"><h3>Recount asked ' + lvEsc(when) + '<span>' + r.items.length + ' size' + (r.items.length !== 1 ? 's' : '') + '</span></h3>'
+      + (r.note ? '<div class="src-note">Owner: ' + lvEsc(r.note) + '</div>' : '');
+    if (r.status === 'Counted') {
+      return h + '<div class="snd-check">✓ Sent ' + lvEsc(String(r.counted || '').replace(/\/\d{4}/, '')) + ' by ' + lvEsc(r.by) + '. Waiting for the owner to check it.</div>'
+        + r.items.map(function(l) { return '<div class="snd-line"><span class="w">' + srcLineLabel(l) + '</span><b class="n">' + (l.now != null ? l.now : '–') + '</b></div>'; }).join('') + '</div>';
+    }
+    var d = srcDraft(r.id), busy = !!SRC_BUSY[r.id];
+    h += '<p class="snd-intro">Count each size on the shelf <b>and</b> in the back. Type the number you find, <b>0</b> if there are none.</p>';
+    h += r.items.map(function(l, i) {
+      var v = d.counts[i] != null ? d.counts[i] : '';
+      return '<div class="snd-line"><span class="w">' + srcLineLabel(l) + '</span>'
+        + '<input class="src-num" type="number" inputmode="numeric" min="0" max="9999" step="1" value="' + lvEsc(v) + '"' + (busy ? ' disabled' : '')
+        + ' oninput="srcType(\'' + r.id + '\',' + i + ',this.value)" aria-label="Count"></div>';
+    }).join('');
+    var names = SRC_NAMES || [];
+    h += '<label class="src-who">Who counted?<select onchange="srcWho(\'' + r.id + '\',this.value)"' + (busy ? ' disabled' : '') + '><option value="">Choose your name</option>'
+      + names.map(function(n) { return '<option' + (n === d.by ? ' selected' : '') + '>' + lvEsc(n) + '</option>'; }).join('') + '</select></label>';
+    h += '<button class="btn-submit" style="margin-top:10px" onclick="srcSend(\'' + r.id + '\')"' + (busy ? ' disabled>Sending…' : '>Send count to owner') + '</button>';
+    if (d.msg) h += '<div class="snd-msg' + (d.err ? ' err' : '') + '">' + d.msg + '</div>';
+    return h + '</div>';
+  }).join('');
+}
+function srcType(id, i, v) { var d = srcDraft(id); d.counts[i] = String(v).trim(); d.msg = ''; cacheSet('src_' + id, d); }
+function srcWho(id, v) { var d = srcDraft(id); d.by = v; d.msg = ''; cacheSet('src_' + id, d); }
+function srcSend(id) {
+  var r = (SRC || []).filter(function(x) { return x.id === id; })[0];
+  if (!r || SRC_BUSY[id]) return;
+  var d = srcDraft(id), counts = [], missing = 0;
+  r.items.forEach(function(l, i) {
+    var v = d.counts[i];
+    if (v === '' || v == null || !/^\d{1,4}$/.test(String(v))) missing++;
+    counts.push(parseInt(v, 10));
+  });
+  var fail = function(msg) { d.msg = msg; d.err = true; cacheSet('src_' + id, d); renderRecountTab(); };
+  if (missing) return fail('Type a number for every size (' + missing + ' still empty). Type 0 if there are none.');
+  if (!d.by) return fail('Choose who counted.');
+  SRC_BUSY[id] = true; d.msg = ''; d.err = false; cacheSet('src_' + id, d); renderRecountTab();
+  fetch('/api/shop-stock', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'x-staff-token': (SESSION_STORE && SESSION_STORE.token) || '' },
+    body: JSON.stringify({ recount: { action: 'submit', id: id, counts: counts, by: d.by } })
+  }).then(function(x) { return x.json().catch(function() { return {}; }).then(function(j) { return { ok: x.ok, code: x.status, d: j }; }); })
+    .then(function(x) {
+      delete SRC_BUSY[id];
+      var j = x.d || {};
+      if (x.code === 401 && j.needLogin) { showToast('Your login has expired — please log in again'); appLogout(); return; }
+      if (x.ok && j.success) {
+        try { localStorage.removeItem('bm_cache_src_' + id); } catch (e) {}
+        showToast('✓ Count sent to the owner');
+        SRC = SRC.map(function(x) { return x.id === id ? Object.assign({}, x, { status: 'Counted', by: d.by, counted: 'just now', items: x.items.map(function(l, i) { return Object.assign({}, l, { now: counts[i] }); }) }) : x; });
+        renderRecountTab(); srcLoad();
+        return;
+      }
+      fail('Not sent: ' + lvEsc(j.error || 'unknown problem') + '. Your numbers are kept: tap Send again.');
+    })
+    .catch(function() {
+      delete SRC_BUSY[id];
+      // Sending twice is safe: a count already saved is not saved again
+      fail('Connection problem. Your numbers are kept: tap Send again.');
+    });
 }
 
 // ── SOLD (LAST 7 DAYS) ───────────────────────────────────────────
