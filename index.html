@@ -81,6 +81,9 @@ button,input,select,textarea{font-family:inherit}
 .snd-msg{margin-top:8px;font-size:.84rem;line-height:1.4;color:var(--ink)}
 .snd-msg.err{color:var(--bad)}
 .src-badge{display:inline-block;min-width:18px;padding:1px 6px;margin-left:4px;border-radius:999px;background:var(--blue);color:#fff;font-size:.72rem;font-weight:700}
+.src-group{margin-top:12px;border:1px solid var(--line);border-radius:10px;padding:2px 10px 4px}
+.src-group-head{display:flex;justify-content:space-between;align-items:baseline;padding:8px 0 6px;font-weight:800;font-size:1rem}
+.src-group-head span{font-size:.75rem;color:var(--stone);font-weight:600}
 .src-note{font-size:.84rem;margin:0 0 8px;padding:8px 10px;background:var(--sunk);border-radius:8px}
 .snd-line input.src-num{flex:0 0 80px;width:80px;margin:0;padding:9px 8px;border:1.5px solid var(--line);border-radius:8px;font-size:1.05rem;text-align:center;font-family:inherit;background:var(--linen)}
 .src-who{display:block;margin-top:12px;font-size:.84rem;font-weight:600}
@@ -2646,7 +2649,27 @@ function srcTabShow() {
   if (b.hidden && CURRENT_TAB === 'recount') switchStoreTab('mystock');
 }
 function srcDraft(id) { return cacheGet('src_' + id) || { counts: {}, by: '' }; }
-function srcLineLabel(l) { return l.name ? lvEsc(l.name) : '<b>' + lvEsc(l.pid) + '</b> · Colour <b>' + lvEsc(l.col) + '</b> · Size <b>' + lvEsc(l.sz) + '</b>'; }
+// Lines grouped the way the owner writes a recount list: one box per code-colour ("F1165-3"), its
+// sizes under it; an item without sizes is its own box. row(l, i) draws one size; i is its place in r.items.
+function srcGroupsHtml(items, row) {
+  var groups = [], byKey = {};
+  items.forEach(function(l, i) {
+    var k = l.name ? 'N|' + l.name : l.pid + '-' + l.col;
+    if (!byKey[k]) { byKey[k] = { title: l.name ? l.name : l.pid + '-' + l.col, list: [] }; groups.push(byKey[k]); }
+    byKey[k].list.push({ l: l, i: i });
+  });
+  return groups.map(function(g) {
+    g.list.sort(function(a, b) { return a.l.name ? 0 : sortSizes(a.l.sz, b.l.sz); });
+    return '<div class="src-group"><div class="src-group-head">' + lvEsc(g.title) + '<span>' + (g.list[0].l.name ? '' : g.list.length + ' size' + (g.list.length !== 1 ? 's' : '')) + '</span></div>'
+      + g.list.map(function(x) { return row(x.l, x.i); }).join('') + '</div>';
+  }).join('');
+}
+function srcCodeCount(items) {
+  var k = {}; items.forEach(function(l) { k[l.name || l.pid + '-' + l.col] = 1; });
+  var n = Object.keys(k).length;
+  return n + ' item' + (n !== 1 ? 's' : '') + ' · ' + items.length + ' size' + (items.length !== 1 ? 's' : '');
+}
+function srcSizeLabel(l) { return l.name ? 'Pieces' : 'Size <b>' + lvEsc(l.sz) + '</b>'; }
 function renderRecountTab() {
   if (!SESSION_STORE || SESSION_STORE.isPalladium) return;
   var body = document.getElementById('sp-body');
@@ -2661,20 +2684,20 @@ function renderRecountTab() {
   if (!SRC.length) { body.innerHTML = '<div class="sp-empty">No recount asked. The owner will ask when one is needed.</div>'; return; }
   body.innerHTML = SRC.map(function(r) {
     var when = String(r.asked || '').replace(/\/\d{4}/, '');
-    var h = '<div class="snd-bag src-card"><h3>Recount asked ' + lvEsc(when) + '<span>' + r.items.length + ' size' + (r.items.length !== 1 ? 's' : '') + '</span></h3>'
+    var h = '<div class="snd-bag src-card"><h3>Recount asked ' + lvEsc(when) + '<span>' + srcCodeCount(r.items) + '</span></h3>'
       + (r.note ? '<div class="src-note">' + lvEsc(r.note) + '</div>' : '');
     if (r.status === 'Counted') {
       return h + '<div class="snd-check">✓ Sent ' + lvEsc(String(r.counted || '').replace(/\/\d{4}/, '')) + ' by ' + lvEsc(r.by) + '. Waiting for the owner to check it.</div>'
-        + r.items.map(function(l) { return '<div class="snd-line"><span class="w">' + srcLineLabel(l) + '</span><b class="n">' + (l.now != null ? l.now : '–') + '</b></div>'; }).join('') + '</div>';
+        + srcGroupsHtml(r.items, function(l) { return '<div class="snd-line"><span class="w">' + srcSizeLabel(l) + '</span><b class="n">' + (l.now != null ? l.now : '–') + '</b></div>'; }) + '</div>';
     }
     var d = srcDraft(r.id), busy = !!SRC_BUSY[r.id];
     h += '<p class="snd-intro">Count each size on the shelf <b>and</b> in the back. Type the number you find, <b>0</b> if there are none.</p>';
-    h += r.items.map(function(l, i) {
+    h += srcGroupsHtml(r.items, function(l, i) {
       var v = d.counts[i] != null ? d.counts[i] : '';
-      return '<div class="snd-line"><span class="w">' + srcLineLabel(l) + '</span>'
+      return '<div class="snd-line"><span class="w">' + srcSizeLabel(l) + '</span>'
         + '<input class="src-num" type="number" inputmode="numeric" min="0" max="9999" step="1" value="' + lvEsc(v) + '"' + (busy ? ' disabled' : '')
         + ' oninput="srcType(\'' + r.id + '\',' + i + ',this.value)" aria-label="Count"></div>';
-    }).join('');
+    });
     var names = SRC_NAMES || [];
     h += '<label class="src-who">Who counted?<select onchange="srcWho(\'' + r.id + '\',this.value)"' + (busy ? ' disabled' : '') + '><option value="">Choose your name</option>'
       + names.map(function(n) { return '<option' + (n === d.by ? ' selected' : '') + '>' + lvEsc(n) + '</option>'; }).join('') + '</select></label>';
