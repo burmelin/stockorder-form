@@ -2574,7 +2574,7 @@ function renderShops() {
 // Saved in the Stock sheet tab "Shop Recounts" (POST /api/shop-stock { recount }, see api/_recount.js).
 let RC = null, RC_ERR = '', RC_NEW = null, RC_BUSY = '', RC_PICKS = [];
 const rcAttr = (v) => esc(String(v)).replace(/"/g, '&quot;');
-const RC_MAX = 80;
+const RC_MAX = 250;
 const rcLabel = (l) => (l.name ? esc(l.name) : `<b>${esc(l.pid)}-${esc(l.col)}</b> · Size ${esc(l.sz)}`);
 const rcKey = (l) => (l.name ? 'N|' + l.name : `${l.pid}|${l.col}|${l.sz}`);
 const rcShopKey = (shop) => (shop === 'Nana' ? 'nana' : 'burmelin');
@@ -2639,7 +2639,7 @@ function rcParseList(text, shop) {
 function rcAddLines(list) {
   const have = new Set(RC_NEW.lines.map(rcKey));
   for (const l of list) {
-    if (RC_NEW.lines.length >= RC_MAX) { showToast(`At most ${RC_MAX} sizes in one recount`, 'error'); break; }
+    if (RC_NEW.lines.length >= RC_MAX) { showToast(`At most ${RC_MAX} sizes in one recount`, 'error'); RC_NEW.full = true; break; }
     if (!have.has(rcKey(l))) { RC_NEW.lines.push(l); have.add(rcKey(l)); }
   }
 }
@@ -2764,7 +2764,7 @@ document.addEventListener('click', async (e) => {
     const p = rcParseList(RC_NEW.list, RC_NEW.shop), before = RC_NEW.lines.length;
     rcAddLines(p.lines);
     const added = RC_NEW.lines.length - before;
-    RC_NEW.listMsg = `${added} size${added === 1 ? '' : 's'} added.` + (p.missing.length ? ` Not found at ${esc(RC_NEW.shop)}: <b>${esc(p.missing.join(', '))}</b>` : '');
+    RC_NEW.listMsg = (RC_NEW.full ? `<b>Full: at most ${RC_MAX} sizes in one recount, the rest was NOT added.</b> ` : '') + `${added} size${added === 1 ? '' : 's'} added.` + (p.missing.length ? ` Not found at ${esc(RC_NEW.shop)}: <b>${esc(p.missing.join(', '))}</b>` : '');
     return renderRecounts();
   }
   if (ds.rcColour) {
