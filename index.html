@@ -2662,7 +2662,7 @@ function renderRecountTab() {
   body.innerHTML = SRC.map(function(r) {
     var when = String(r.asked || '').replace(/\/\d{4}/, '');
     var h = '<div class="snd-bag src-card"><h3>Recount asked ' + lvEsc(when) + '<span>' + r.items.length + ' size' + (r.items.length !== 1 ? 's' : '') + '</span></h3>'
-      + (r.note ? '<div class="src-note">Owner: ' + lvEsc(r.note) + '</div>' : '');
+      + (r.note ? '<div class="src-note">' + lvEsc(r.note) + '</div>' : '');
     if (r.status === 'Counted') {
       return h + '<div class="snd-check">✓ Sent ' + lvEsc(String(r.counted || '').replace(/\/\d{4}/, '')) + ' by ' + lvEsc(r.by) + '. Waiting for the owner to check it.</div>'
         + r.items.map(function(l) { return '<div class="snd-line"><span class="w">' + srcLineLabel(l) + '</span><b class="n">' + (l.now != null ? l.now : '–') + '</b></div>'; }).join('') + '</div>';
