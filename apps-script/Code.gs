@@ -1080,7 +1080,7 @@ function recountSubmit(b, recountId, lines, countedBy) {
     var r = srcFind(sh, recountId);
     if (!r || r.shop !== shop) return { success: false, error: 'This recount is not for ' + shop + '.' };
     if (r.status === 'Counted' || r.status === 'Approving' || r.status === 'Approved') return { success: true, already: true, status: r.status };
-    if (r.status !== 'To count') return { success: false, error: 'The owner has closed this recount.' };
+    if (r.status !== 'To count') return { success: false, error: 'This recount was closed.' };
     lines = Array.isArray(lines) ? lines : [];
     if (lines.length !== r.items.length) return { success: false, error: 'The list changed. Close the app and open it again.' };
     var bad = '';
