@@ -2606,9 +2606,11 @@ function rcHave(shop, l) {
 function rcBelowZero(shop) {
   const d = SHOPS && SHOPS[rcShopKey(shop)], out = [];
   if (!d) return out;
-  Object.entries(d.sized || {}).forEach(([pid, cols]) => Object.entries(cols).forEach(([ck, sizes]) => Object.entries(sizes).forEach(([sz, q]) => {
-    if (q < 0) out.push({ pid, col: ck.replace(/^Color\s*/i, ''), sz });
-  })));
+  // every size of each colour that has a size below zero: the shop counts the whole colour (owner, 20 Dec)
+  Object.entries(d.sized || {}).forEach(([pid, cols]) => Object.entries(cols).forEach(([ck, sizes]) => {
+    if (!Object.values(sizes).some((q) => q < 0)) return;
+    Object.keys(sizes).sort(sizeSort).forEach((sz) => out.push({ pid, col: ck.replace(/^Color\s*/i, ''), sz }));
+  }));
   (d.totals || []).forEach((t) => { if (t.qty < 0) out.push({ name: t.name }); });
   return out;
 }
@@ -2683,7 +2685,7 @@ function rcSearchHtml() {
 function rcNewHtml() {
   const n = RC_NEW, below = rcBelowZero(n.shop);
   return `<div class="seg">${['Burmelin', 'Nana'].map((s) => `<button type="button" class="${n.shop === s ? 'on' : ''}" data-rc-shop="${s}">${s}</button>`).join('')}</div>
-    ${below.length ? `<button type="button" class="ghost-btn rc-below" data-rc-below>Add all ${below.length} sizes below zero at ${esc(n.shop)}</button>` : `<p class="rule-hint">No sizes below zero at ${esc(n.shop)}.</p>`}
+    ${below.length ? `<button type="button" class="ghost-btn rc-below" data-rc-below>Add ${new Set(below.map((l) => l.name || `${l.pid}-${l.col}`)).size} colours with a size below zero (all their sizes)</button>` : `<p class="rule-hint">No sizes below zero at ${esc(n.shop)}.</p>`}
     <div class="form"><textarea id="rcList" class="exp-note rc-list" rows="3" placeholder="Paste a list, e.g.&#10;F1165-3&#10;T9027-43">${esc(n.list || '')}</textarea></div>
     <button type="button" class="ghost-btn rc-below" data-rc-list>Add all sizes of this list</button>
     ${n.listMsg ? `<p class="rule-hint">${n.listMsg}</p>` : ''}
