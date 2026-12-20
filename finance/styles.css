@@ -616,3 +616,5 @@ a.save-btn, a.ghost-btn { display: block; text-align: center; text-decoration: n
 .rc-sum { margin: 0 0 10px; }
 .rc-fail { font-size: 13px; color: var(--bad); margin-bottom: 8px; }
 .rc-actions { display: flex; justify-content: space-between; margin-top: 10px; }
+.rc-list { width: 100%; resize: vertical; font-family: inherit; }
+.rc-col-name .link-btn { margin-left: 8px; font-size: 12px; }

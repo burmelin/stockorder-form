@@ -2575,7 +2575,7 @@ function renderShops() {
 let RC = null, RC_ERR = '', RC_NEW = null, RC_BUSY = '', RC_PICKS = [];
 const rcAttr = (v) => esc(String(v)).replace(/"/g, '&quot;');
 const RC_MAX = 80;
-const rcLabel = (l) => (l.name ? esc(l.name) : `<b>${esc(l.pid)}</b> · Colour ${esc(l.col)} · Size ${esc(l.sz)}`);
+const rcLabel = (l) => (l.name ? esc(l.name) : `<b>${esc(l.pid)}-${esc(l.col)}</b> · Size ${esc(l.sz)}`);
 const rcKey = (l) => (l.name ? 'N|' + l.name : `${l.pid}|${l.col}|${l.sz}`);
 const rcShopKey = (shop) => (shop === 'Nana' ? 'nana' : 'burmelin');
 const rcSigned = (n) => (n > 0 ? '+' + n : n < 0 ? '−' + Math.abs(n) : '0');
@@ -2606,11 +2606,35 @@ function rcHave(shop, l) {
 function rcBelowZero(shop) {
   const d = SHOPS && SHOPS[rcShopKey(shop)], out = [];
   if (!d) return out;
-  Object.entries(d.sized || {}).forEach(([pid, cols]) => Object.entries(cols).forEach(([ck, sizes]) => Object.entries(sizes).forEach(([sz, q]) => {
-    if (q < 0) out.push({ pid, col: ck.replace(/^Color\s*/i, ''), sz });
-  })));
+  // every size of each colour that has a size below zero: the shop counts the whole colour (owner, 20 Dec)
+  Object.entries(d.sized || {}).forEach(([pid, cols]) => Object.entries(cols).forEach(([ck, sizes]) => {
+    if (!Object.values(sizes).some((q) => q < 0)) return;
+    Object.keys(sizes).sort(sizeSort).forEach((sz) => out.push({ pid, col: ck.replace(/^Color\s*/i, ''), sz }));
+  }));
   (d.totals || []).forEach((t) => { if (t.qty < 0) out.push({ name: t.name }); });
   return out;
+}
+// A pasted list ("1. F1165-3", "T9027-43", "F1166", "BZ001", one or more a line) -> every size Loyverse
+// knows at the shop for each code-colour (a code alone = every colour). Returns { lines, missing }.
+function rcParseList(text, shop) {
+  const d = SHOPS && SHOPS[rcShopKey(shop)];
+  const out = [], missing = [];
+  if (!d) return { lines: out, missing: ['Stock is still loading, tap again in a moment'] };
+  const pids = Object.keys(d.sized || {});
+  const tokens = String(text || '').toUpperCase().split(/[\s,;]+/).map((t) => t.replace(/^\d+[.)]$/, '').replace(/[.:]$/, '')).filter((t) => /\d/.test(t));
+  for (const t of tokens) {
+    const addColour = (pid, ck) => Object.keys(d.sized[pid][ck]).sort(sizeSort).forEach((sz) => out.push({ pid, col: ck.replace(/^Color\s*/i, ''), sz }));
+    let pid = pids.find((p) => p.toUpperCase() === t);
+    if (pid) { Object.keys(d.sized[pid]).forEach((ck) => addColour(pid, ck)); continue; }
+    const m = /^(.+)-([^-]+)$/.exec(t);
+    pid = m && pids.find((p) => p.toUpperCase() === m[1]);
+    const ck = pid && Object.keys(d.sized[pid]).find((c) => c.replace(/^Color\s*/i, '').toUpperCase() === m[2]);
+    if (ck) { addColour(pid, ck); continue; }
+    const tot = (d.totals || []).filter((x) => x.pid.toUpperCase() === t || x.name.toUpperCase().replace(/\s+/g, '') === t);
+    if (tot.length) { tot.forEach((x) => out.push({ name: x.name })); continue; }
+    missing.push(t);
+  }
+  return { lines: out, missing };
 }
 function rcAddLines(list) {
   const have = new Set(RC_NEW.lines.map(rcKey));
@@ -2628,14 +2652,21 @@ function rcSearchHtml() {
   const d = SHOPS && SHOPS[rcShopKey(RC_NEW.shop)];
   if (!d) return '<p class="rule-hint">Reading stock from Loyverse… tap Refresh if it stays like this.</p>';
   const picked = new Set(RC_NEW.lines.map(rcKey));
-  const pids = Object.keys(d.sized || {}).filter((p) => p.toUpperCase().includes(q)).sort().slice(0, 4);
+  let pids = Object.keys(d.sized || {}).filter((p) => p.toUpperCase().includes(q)).sort().slice(0, 4);
+  let onlyCol = null;   // "F1165-3": product F1165, colour 3 only
+  if (!pids.length) {
+    const m = /^(.+)-([^-]+)$/.exec(q);
+    const pid = m && Object.keys(d.sized || {}).find((p) => p.toUpperCase() === m[1]);
+    if (pid) { pids = [pid]; onlyCol = m[2]; }
+  }
   let h = pids.map((pid) => {
-    const cols = Object.keys(d.sized[pid]).sort((a, b) => sizeSort(a.replace(/^Color\s*/i, ''), b.replace(/^Color\s*/i, '')));
-    return `<div class="rc-prod"><div class="rc-prod-head"><b>${esc(pid)}</b><button type="button" class="link-btn" data-rc-all="${rcAttr(pid)}">Add all sizes</button></div>`
+    const cols = Object.keys(d.sized[pid]).filter((ck) => !onlyCol || ck.replace(/^Color\s*/i, '').toUpperCase() === onlyCol)
+      .sort((a, b) => sizeSort(a.replace(/^Color\s*/i, ''), b.replace(/^Color\s*/i, '')));
+    return `<div class="rc-prod"><div class="rc-prod-head"><b>${esc(pid)}</b><button type="button" class="link-btn" data-rc-all="${rcAttr(pid)}">Add every colour</button></div>`
       + cols.map((ck) => {
         const col = ck.replace(/^Color\s*/i, '');
         const sizes = Object.keys(d.sized[pid][ck]).sort(sizeSort);
-        return `<div class="rc-col"><span class="rc-col-name">Colour ${esc(col)}</span><div class="chips">`
+        return `<div class="rc-col"><span class="rc-col-name">${esc(pid)}-${esc(col)} <button type="button" class="link-btn" data-rc-colour="${RC_PICKS.push({ pid, col, colour: true }) - 1}">Add all sizes</button></span><div class="chips">`
           + sizes.map((sz) => {
             const l = { pid, col, sz }, q2 = d.sized[pid][ck][sz];
             return `<button type="button" class="chip${picked.has(rcKey(l)) ? ' on' : ''}" data-rc-pick="${RC_PICKS.push(l) - 1}">${esc(sz)} <span class="rc-q">${q2}</span></button>`;
@@ -2654,14 +2685,23 @@ function rcSearchHtml() {
 function rcNewHtml() {
   const n = RC_NEW, below = rcBelowZero(n.shop);
   return `<div class="seg">${['Burmelin', 'Nana'].map((s) => `<button type="button" class="${n.shop === s ? 'on' : ''}" data-rc-shop="${s}">${s}</button>`).join('')}</div>
-    ${below.length ? `<button type="button" class="ghost-btn rc-below" data-rc-below>Add all ${below.length} sizes below zero at ${esc(n.shop)}</button>` : `<p class="rule-hint">No sizes below zero at ${esc(n.shop)}.</p>`}
-    <div class="form"><input type="text" id="rcSearch" class="exp-note" placeholder="Or type a product code, e.g. T9027" value="${esc(n.q)}" autocomplete="off" autocapitalize="characters"></div>
+    ${below.length ? `<button type="button" class="ghost-btn rc-below" data-rc-below>Add ${new Set(below.map((l) => l.name || `${l.pid}-${l.col}`)).size} colours with a size below zero (all their sizes)</button>` : `<p class="rule-hint">No sizes below zero at ${esc(n.shop)}.</p>`}
+    <div class="form"><textarea id="rcList" class="exp-note rc-list" rows="3" placeholder="Paste a list, e.g.&#10;F1165-3&#10;T9027-43">${esc(n.list || '')}</textarea></div>
+    <button type="button" class="ghost-btn rc-below" data-rc-list>Add all sizes of this list</button>
+    ${n.listMsg ? `<p class="rule-hint">${n.listMsg}</p>` : ''}
+    <div class="form"><input type="text" id="rcSearch" class="exp-note" placeholder="Or type one code, e.g. T9027 or T9027-43" value="${esc(n.q)}" autocomplete="off" autocapitalize="characters"></div>
     <div id="rcResults">${rcSearchHtml()}</div>
-    <span class="label comm-list-label">To count: ${n.lines.length} size${n.lines.length === 1 ? '' : 's'}</span>
-    ${n.lines.length ? `<ul class="rows">${n.lines.map((l, i) => `<li><div class="row"><span class="name">${rcLabel(l)}<span class="sub">Loyverse now: ${rcHave(n.shop, l) ?? '–'}</span></span><button type="button" class="link-btn" data-rc-del="${i}">Remove</button></div></li>`).join('')}</ul>` : '<p class="rule-hint">Tap sizes above to add them.</p>'}
+    <span class="label comm-list-label">To count: ${new Set(n.lines.map((l) => l.name || `${l.pid}-${l.col}`)).size} items · ${n.lines.length} size${n.lines.length === 1 ? '' : 's'}</span>
+    ${n.lines.length ? rcPickedHtml(n) : '<p class="rule-hint">Tap sizes above to add them.</p>'}
     <div class="form"><input type="text" id="rcNote" class="exp-note" maxlength="200" placeholder="Note for the shop (optional)" value="${esc(n.note)}"></div>
     <button type="button" class="save-btn" data-rc-send ${n.lines.length && !RC_BUSY ? '' : 'disabled'}>${RC_BUSY === 'start' ? 'Sending…' : `Ask ${esc(n.shop)} to count ${n.lines.length} size${n.lines.length === 1 ? '' : 's'}`}</button>
     <button type="button" class="link-btn rc-cancel" data-rc-cancel>Cancel</button>`;
+}
+// The picked sizes, one line per code-colour ("F1165-3 · sizes 30 32 34"), tap Remove to take it off
+function rcPickedHtml(n) {
+  const groups = new Map();
+  n.lines.forEach((l) => { const k = l.name || `${l.pid}-${l.col}`; if (!groups.has(k)) groups.set(k, []); groups.get(k).push(l); });
+  return `<ul class="rows">${[...groups].map(([k, ls]) => `<li><div class="row"><span class="name"><b>${esc(k)}</b><span class="sub">${ls[0].name ? 'Loyverse now: ' + (rcHave(n.shop, ls[0]) ?? '–') : 'Sizes ' + ls.map((l) => esc(l.sz)).sort(sizeSort).join(' ')}</span></span><button type="button" class="link-btn" data-rc-del-group="${rcAttr(k)}">Remove</button></div></li>`).join('')}</ul>`;
 }
 function rcCountedHtml(r) {
   let up = 0, down = 0, changed = 0;
@@ -2718,8 +2758,21 @@ document.addEventListener('click', async (e) => {
   const ds = b.dataset;
   if ('rcStart' in ds) return rcStart();
   if ('rcCancel' in ds) { RC_NEW = null; return renderRecounts(); }
-  if (ds.rcShop) { if (ds.rcShop !== RC_NEW.shop) { RC_NEW.shop = ds.rcShop; RC_NEW.lines = []; } return renderRecounts(); }
+  if (ds.rcShop) { if (ds.rcShop !== RC_NEW.shop) { RC_NEW.shop = ds.rcShop; RC_NEW.lines = []; RC_NEW.listMsg = ''; } return renderRecounts(); }
   if ('rcBelow' in ds) { rcAddLines(rcBelowZero(RC_NEW.shop)); return renderRecounts(); }
+  if ('rcList' in ds) {
+    const p = rcParseList(RC_NEW.list, RC_NEW.shop), before = RC_NEW.lines.length;
+    rcAddLines(p.lines);
+    const added = RC_NEW.lines.length - before;
+    RC_NEW.listMsg = `${added} size${added === 1 ? '' : 's'} added.` + (p.missing.length ? ` Not found at ${esc(RC_NEW.shop)}: <b>${esc(p.missing.join(', '))}</b>` : '');
+    return renderRecounts();
+  }
+  if (ds.rcColour) {
+    const c = RC_PICKS[Number(ds.rcColour)], d = SHOPS[rcShopKey(RC_NEW.shop)];
+    const sizes = c && d.sized[c.pid] && d.sized[c.pid]['Color ' + c.col];
+    if (sizes) rcAddLines(Object.keys(sizes).sort(sizeSort).map((sz) => ({ pid: c.pid, col: c.col, sz })));
+    return renderRecounts();
+  }
   if (ds.rcPick) {
     const l = RC_PICKS[Number(ds.rcPick)];
     if (!l) return;
@@ -2733,7 +2786,7 @@ document.addEventListener('click', async (e) => {
     rcAddLines(list);
     return renderRecounts();
   }
-  if (ds.rcDel != null) { RC_NEW.lines.splice(Number(ds.rcDel), 1); return renderRecounts(); }
+  if (ds.rcDelGroup != null) { RC_NEW.lines = RC_NEW.lines.filter((l) => (l.name || `${l.pid}-${l.col}`) !== ds.rcDelGroup); return renderRecounts(); }
   if ('rcSend' in ds) {
     RC_BUSY = 'start'; renderRecounts();
     try {
@@ -2761,6 +2814,7 @@ document.addEventListener('click', async (e) => {
 document.addEventListener('input', (e) => {
   if (!RC_NEW) return;
   if (e.target.id === 'rcNote') RC_NEW.note = e.target.value;
+  if (e.target.id === 'rcList') RC_NEW.list = e.target.value;
   if (e.target.id === 'rcSearch') { RC_NEW.q = e.target.value; $('rcResults').innerHTML = rcSearchHtml(); }
 });
 
