@@ -260,6 +260,72 @@ function planTransfer(idx, fromLevels, toLevels, lines, fromId, toId) {
   return { updates, pcs, problems };
 }
 
+// A shop recount the owner asked for (20 Dec 2026). lines: [{ pid, col, sz }] or [{ name }].
+// For each line: the Loyverse variant to change and what the shop's screen shows for it ("was": the
+// stock of every item that reads as that size added up, e.g. old code FD9039 + T9039, as My Store
+// shows them as one). levels: GET /inventory rows; storeId: the shop's store.
+// Returns [{ vid, was, have, problem }] in the same order as lines.
+function recountMatch(idx, levels, lines, storeId) {
+  const have = new Map();
+  for (const lv of levels || []) if (!storeId || lv.store_id === storeId) have.set(lv.variant_id, Number(lv.in_stock) || 0);
+  const find = variantFinder(idx);
+  const norm = (v) => clean(v).toUpperCase();
+  const loose = (v) => norm(v).replace(/#$/, '');
+  const exact = new Map(), rough = new Map(), byName = new Map();
+  for (const [vid, p] of idx) {
+    if (p.kind === 'sized') {
+      for (const [m, key] of [[exact, `${norm(p.pid)}|${norm(p.col)}|${norm(p.sz)}`], [rough, `${norm(p.pid)}|${loose(p.col)}|${norm(p.sz)}`]]) {
+        if (!m.has(key)) m.set(key, []);
+        m.get(key).push(vid);
+      }
+    } else if (p.kind === 'total' || p.kind === 'old') {
+      const k = norm(p.name);
+      if (!byName.has(k)) byName.set(k, []);
+      byName.get(k).push(vid);
+    }
+  }
+  return (lines || []).map((l) => {
+    const text = l.name ? clean(l.name) : `${clean(l.pid)} · Colour ${clean(l.col)} · Size ${clean(l.sz)}`;
+    let vids, vid;
+    if (l.name) {
+      vids = byName.get(norm(l.name)) || [];
+      if (vids.length > 1) return { was: 0, problem: `${text}: has sizes in Loyverse, change it by hand` };
+      vid = vids[0];
+    } else {
+      vids = exact.get(`${norm(l.pid)}|${norm(l.col)}|${norm(l.sz)}`) || rough.get(`${norm(l.pid)}|${loose(l.col)}|${norm(l.sz)}`) || [];
+      vid = find(l, have);
+    }
+    if (!vid) return { was: 0, problem: `${text}: not found in Loyverse` };
+    const was = vids.reduce((s, v) => s + Math.round(have.get(v) || 0), 0);
+    return { vid, was, have: Math.round(have.get(vid) || 0) };
+  });
+}
+
+// Approving a counted recount -> new Loyverse stock levels. lines carry { was, now } from the
+// count. Loyverse changes by the DIFFERENCE (now − was), on top of what it shows today, so a sale
+// or delivery between the count and the approval is not lost. All or nothing: a line that can't
+// be found stops the whole recount. Returns { updates, up, down, sizes, problems }.
+function planRecount(idx, levels, lines, storeId) {
+  const match = recountMatch(idx, levels, lines, storeId);
+  const add = new Map(), problems = [], cur = new Map();
+  let up = 0, down = 0, sizes = 0;
+  (lines || []).forEach((l, i) => {
+    const now = Number(l.now), was = Number(l.was);
+    if (!Number.isInteger(now) || !Number.isInteger(was)) { problems.push(`${l.name || `${l.pid} · Colour ${l.col} · Size ${l.sz}`}: no count`); return; }
+    const diff = now - was;
+    if (!diff) return;
+    const m = match[i];
+    if (m.problem) { problems.push(m.problem); return; }
+    add.set(m.vid, (add.get(m.vid) || 0) + diff);
+    cur.set(m.vid, m.have);
+    sizes += 1;
+    if (diff > 0) up += diff; else down -= diff;
+  });
+  if (problems.length) return { updates: [], up: 0, down: 0, sizes: 0, problems };
+  const updates = [...add].filter(([, d]) => d).map(([variant_id, d]) => ({ variant_id, store_id: storeId, stock_after: cur.get(variant_id) + d }));
+  return { updates, up, down, sizes, problems };
+}
+
 // The two shop stores and which staff-app shop each till belongs to.
 const STORES = { burmelin: 'Burmelin', nana: 'BICASSO 3 Nana' };
 const STORE_SHOP = { burmelin: 'Bicasso 1', nana: 'Bicasso Nana' };   // a till not named below
@@ -280,4 +346,4 @@ function tillShops(devices) {
   return mapDevices(devices, ['Bicasso 1', 'Bicasso 2', 'Bicasso Nana']).map;
 }
 
-module.exports = { CODE_MAP, codeMap, parseVariant, variantIndex, buildStock, salesLines, salesMoney, planReceive, planTransfer, variantFinder, STORES, STORE_SHOP, storeIds, tillShops };
+module.exports = { CODE_MAP, codeMap, parseVariant, variantIndex, buildStock, salesLines, salesMoney, planReceive, planTransfer, recountMatch, planRecount, variantFinder, STORES, STORE_SHOP, storeIds, tillShops };

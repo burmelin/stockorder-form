@@ -177,7 +177,7 @@ function openTab(page) {
   setTab(page);
   if (page === 'dashboard') showPage('dashboard');
   if (page === 'money') showPage('money');
-  if (page === 'stock') { showPage('stock'); loadShops(); }
+  if (page === 'stock') { showPage('stock'); loadShops(); loadRecounts(); }
   if (page === 'staff') { openCommission(COMM ? COMM.month : thisMonth()); loadLeave(); }
   if (page === 'statement') { showPage('statement'); openStatement(); }
 }
@@ -2540,6 +2540,7 @@ function renderShops() {
   $('todaySalesList').innerHTML = rows.join('');
   $('todaySalesTotalRow').hidden = !rows.length;
   $('todaySalesTotal').textContent = fmt(total);
+  if (RC_NEW) renderRecounts();   // the recount picker reads the same stock
   // Stock tab: per shop, pieces in stock, sold in 7 days, best sellers
   $('stockState').hidden = true;
   $('stockShops').innerHTML = SHOP_STORES.map((st) => {
@@ -2561,6 +2562,207 @@ function renderShops() {
     </section>`;
   }).join('');
 }
+
+// ---- Shop recount (Stock tab, 20 Dec 2026) ----
+// Only the owner starts a recount: pick Burmelin or Nana and the sizes to count. The shop then sees
+// just those sizes (My Store → Recount) and types what is on the shelf, without seeing Loyverse's
+// number. Here the owner sees Loyverse (at the moment of the count) / counted / difference and:
+//   Approve       Loyverse changes by the difference (on top of today's number, so a sale since the
+//                 count is not lost)
+//   Count again   the shop sees the list again, empty
+//   Close         nothing changes
+// Saved in the Stock sheet tab "Shop Recounts" (POST /api/shop-stock { recount }, see api/_recount.js).
+let RC = null, RC_ERR = '', RC_NEW = null, RC_BUSY = '', RC_PICKS = [];
+const rcAttr = (v) => esc(String(v)).replace(/"/g, '&quot;');
+const RC_MAX = 80;
+const rcLabel = (l) => (l.name ? esc(l.name) : `<b>${esc(l.pid)}</b> · Colour ${esc(l.col)} · Size ${esc(l.sz)}`);
+const rcKey = (l) => (l.name ? 'N|' + l.name : `${l.pid}|${l.col}|${l.sz}`);
+const rcShopKey = (shop) => (shop === 'Nana' ? 'nana' : 'burmelin');
+const rcSigned = (n) => (n > 0 ? '+' + n : n < 0 ? '−' + Math.abs(n) : '0');
+const rcDay = (s) => String(s || '').replace(/\/\d{4}/, '');
+async function rcCall(recount) {
+  const resp = await api('/api/shop-stock', { method: 'POST', body: JSON.stringify({ recount }) });
+  const d = await resp.json().catch(() => ({}));
+  if (!resp.ok || !d.success) { const e = new Error(d.error || 'Could not save'); e.data = d; throw e; }
+  return d;
+}
+async function loadRecounts() {
+  if (VIEW_ONLY) { $('recountCard').hidden = true; return; }
+  try { const d = await rcCall({ action: 'list' }); RC = d.recounts || []; RC_ERR = ''; } catch (e) { RC_ERR = e.message; }
+  renderRecounts();
+}
+function rcStart() {
+  RC_NEW = { id: 'SR-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 7), shop: 'Burmelin', lines: [], note: '', q: '' };
+  renderRecounts();
+}
+// Loyverse's number now for a line, from the live shop stock the Stock tab already reads
+function rcHave(shop, l) {
+  const d = SHOPS && SHOPS[rcShopKey(shop)];
+  if (!d) return null;
+  if (l.name) { const t = (d.totals || []).find((x) => x.name === l.name); return t ? t.qty : 0; }
+  const c = d.sized && d.sized[l.pid] && d.sized[l.pid]['Color ' + l.col];
+  return c ? (Number(c[l.sz]) || 0) : 0;
+}
+function rcBelowZero(shop) {
+  const d = SHOPS && SHOPS[rcShopKey(shop)], out = [];
+  if (!d) return out;
+  Object.entries(d.sized || {}).forEach(([pid, cols]) => Object.entries(cols).forEach(([ck, sizes]) => Object.entries(sizes).forEach(([sz, q]) => {
+    if (q < 0) out.push({ pid, col: ck.replace(/^Color\s*/i, ''), sz });
+  })));
+  (d.totals || []).forEach((t) => { if (t.qty < 0) out.push({ name: t.name }); });
+  return out;
+}
+function rcAddLines(list) {
+  const have = new Set(RC_NEW.lines.map(rcKey));
+  for (const l of list) {
+    if (RC_NEW.lines.length >= RC_MAX) { showToast(`At most ${RC_MAX} sizes in one recount`, 'error'); break; }
+    if (!have.has(rcKey(l))) { RC_NEW.lines.push(l); have.add(rcKey(l)); }
+  }
+}
+const sizeSort = (a, b) => { const x = parseFloat(a), y = parseFloat(b); return (isNaN(x) || isNaN(y)) ? String(a).localeCompare(String(b)) : x - y; };
+// Search results: each product's colours and sizes (all sizes Loyverse knows for this shop, also 0)
+function rcSearchHtml() {
+  const q = RC_NEW.q.trim().toUpperCase().replace(/\s+/g, '');
+  RC_PICKS = [];
+  if (!q) return '';
+  const d = SHOPS && SHOPS[rcShopKey(RC_NEW.shop)];
+  if (!d) return '<p class="rule-hint">Reading stock from Loyverse… tap Refresh if it stays like this.</p>';
+  const picked = new Set(RC_NEW.lines.map(rcKey));
+  const pids = Object.keys(d.sized || {}).filter((p) => p.toUpperCase().includes(q)).sort().slice(0, 4);
+  let h = pids.map((pid) => {
+    const cols = Object.keys(d.sized[pid]).sort((a, b) => sizeSort(a.replace(/^Color\s*/i, ''), b.replace(/^Color\s*/i, '')));
+    return `<div class="rc-prod"><div class="rc-prod-head"><b>${esc(pid)}</b><button type="button" class="link-btn" data-rc-all="${rcAttr(pid)}">Add all sizes</button></div>`
+      + cols.map((ck) => {
+        const col = ck.replace(/^Color\s*/i, '');
+        const sizes = Object.keys(d.sized[pid][ck]).sort(sizeSort);
+        return `<div class="rc-col"><span class="rc-col-name">Colour ${esc(col)}</span><div class="chips">`
+          + sizes.map((sz) => {
+            const l = { pid, col, sz }, q2 = d.sized[pid][ck][sz];
+            return `<button type="button" class="chip${picked.has(rcKey(l)) ? ' on' : ''}" data-rc-pick="${RC_PICKS.push(l) - 1}">${esc(sz)} <span class="rc-q">${q2}</span></button>`;
+          }).join('') + '</div></div>';
+      }).join('') + '</div>';
+  }).join('');
+  const tots = (d.totals || []).filter((t) => (t.pid + t.name).toUpperCase().replace(/\s+/g, '').includes(q)).slice(0, 6);
+  if (tots.length) {
+    h += '<div class="chips rc-tots">' + tots.map((t) => {
+      const l = { name: t.name };
+      return `<button type="button" class="chip${picked.has(rcKey(l)) ? ' on' : ''}" data-rc-pick="${RC_PICKS.push(l) - 1}">${esc(t.name)} <span class="rc-q">${t.qty}</span></button>`;
+    }).join('') + '</div>';
+  }
+  return h || `<p class="rule-hint">Nothing at ${esc(RC_NEW.shop)} matching ${esc(q)}.</p>`;
+}
+function rcNewHtml() {
+  const n = RC_NEW, below = rcBelowZero(n.shop);
+  return `<div class="seg">${['Burmelin', 'Nana'].map((s) => `<button type="button" class="${n.shop === s ? 'on' : ''}" data-rc-shop="${s}">${s}</button>`).join('')}</div>
+    ${below.length ? `<button type="button" class="ghost-btn rc-below" data-rc-below>Add all ${below.length} sizes below zero at ${esc(n.shop)}</button>` : `<p class="rule-hint">No sizes below zero at ${esc(n.shop)}.</p>`}
+    <div class="form"><input type="text" id="rcSearch" class="exp-note" placeholder="Or type a product code, e.g. T9027" value="${esc(n.q)}" autocomplete="off" autocapitalize="characters"></div>
+    <div id="rcResults">${rcSearchHtml()}</div>
+    <span class="label comm-list-label">To count: ${n.lines.length} size${n.lines.length === 1 ? '' : 's'}</span>
+    ${n.lines.length ? `<ul class="rows">${n.lines.map((l, i) => `<li><div class="row"><span class="name">${rcLabel(l)}<span class="sub">Loyverse now: ${rcHave(n.shop, l) ?? '–'}</span></span><button type="button" class="link-btn" data-rc-del="${i}">Remove</button></div></li>`).join('')}</ul>` : '<p class="rule-hint">Tap sizes above to add them.</p>'}
+    <div class="form"><input type="text" id="rcNote" class="exp-note" maxlength="200" placeholder="Note for the shop (optional)" value="${esc(n.note)}"></div>
+    <button type="button" class="save-btn" data-rc-send ${n.lines.length && !RC_BUSY ? '' : 'disabled'}>${RC_BUSY === 'start' ? 'Sending…' : `Ask ${esc(n.shop)} to count ${n.lines.length} size${n.lines.length === 1 ? '' : 's'}`}</button>
+    <button type="button" class="link-btn rc-cancel" data-rc-cancel>Cancel</button>`;
+}
+function rcCountedHtml(r) {
+  let up = 0, down = 0, changed = 0;
+  const rows = r.items.map((l) => {
+    const diff = (Number(l.now) || 0) - (Number(l.was) || 0);
+    if (diff > 0) up += diff; else down -= diff;
+    if (diff) changed++;
+    return `<tr class="${diff ? 'rc-diff' : ''}"><td>${rcLabel(l)}${l.missing ? ' <span class="sub-inline">not in Loyverse</span>' : ''}</td><td>${l.was}</td><td>${l.now}</td><td><b>${rcSigned(diff)}</b></td></tr>`;
+  }).join('');
+  const busy = RC_BUSY === r.id;
+  return `<div class="rc-item">
+    <div class="rc-item-head"><b>${esc(r.shop)}</b> <span class="sub-inline">asked ${esc(rcDay(r.asked))} · counted ${esc(rcDay(r.counted))} by ${esc(r.by)}</span></div>
+    ${r.status === 'Failed' ? `<p class="rc-fail">${esc(r.result)}</p>` : ''}
+    <table class="rc-table"><thead><tr><th></th><th>Loyverse</th><th>Counted</th><th>Diff.</th></tr></thead><tbody>${rows}</tbody></table>
+    <p class="rule-hint rc-sum">${changed ? `${changed} size${changed === 1 ? '' : 's'} change: <b>+${up}</b> / <b>−${down}</b> pcs. Loyverse is the number when the shop sent the count.` : 'Every count matches Loyverse. Nothing to change.'}</p>
+    <button type="button" class="save-btn" data-rc-approve="${rcAttr(r.id)}" ${busy ? 'disabled' : ''}>${busy ? 'Changing Loyverse…' : changed ? 'Approve: change Loyverse' : 'Approve (no change)'}</button>
+    <div class="rc-actions"><button type="button" class="link-btn" data-rc-again="${rcAttr(r.id)}" ${busy ? 'disabled' : ''}>Ask to count again</button><button type="button" class="link-btn" data-rc-close="${rcAttr(r.id)}" ${busy ? 'disabled' : ''}>Close, no change</button></div>
+  </div>`;
+}
+function renderRecounts() {
+  const el = $('recountBody');
+  if (!el) return;
+  if (RC_NEW) { el.innerHTML = rcNewHtml(); return; }
+  if (RC_ERR && !RC) { el.innerHTML = `<p class="rule-hint">${esc(RC_ERR)}. Tap Refresh.</p>`; return; }
+  if (!RC) { el.innerHTML = '<p class="rule-hint">Loading…</p>'; return; }
+  const check = RC.filter((r) => r.status === 'Counted' || r.status === 'Failed' || r.status === 'Approving');
+  const wait = RC.filter((r) => r.status === 'To count');
+  const done = RC.filter((r) => r.status === 'Approved' || r.status === 'Closed').slice(0, 5);
+  let h = '<p class="rule-hint">Staff can\'t recount on their own. Choose the sizes here; the shop counts only those, and Loyverse changes only when you approve.</p>'
+    + '<button type="button" class="ghost-btn" data-rc-start>Start a recount</button>';
+  if (check.length) h += `<span class="label comm-list-label">Counted: check and approve</span>` + check.map((r) => (r.status === 'Approving'
+    ? `<div class="rc-item"><b>${esc(r.shop)}</b> <span class="sub-inline">${esc(r.result)}. If it stays like this, check ${esc(r.shop)} in Loyverse.</span></div>`
+    : rcCountedHtml(r))).join('');
+  if (wait.length) h += `<span class="label comm-list-label">Waiting for the shop to count</span><ul class="rows">` + wait.map((r) => `<li><div class="row"><span class="name">${esc(r.shop)} · ${r.items.length} size${r.items.length === 1 ? '' : 's'}<span class="sub">Asked ${esc(rcDay(r.asked))}${r.result ? ' · ' + esc(r.result) : ''}</span></span><button type="button" class="link-btn" data-rc-close="${rcAttr(r.id)}">Cancel</button></div></li>`).join('') + '</ul>';
+  if (done.length) h += `<span class="label comm-list-label">Last recounts</span><ul class="rows">` + done.map((r) => `<li><div class="row"><span class="name">${esc(r.shop)} · ${r.items.length} size${r.items.length === 1 ? '' : 's'}<span class="sub">${esc(r.result || r.status)}</span></span></div></li>`).join('') + '</ul>';
+  el.innerHTML = h;
+}
+async function rcDo(id, action, extra) {
+  RC_BUSY = id; renderRecounts();
+  try {
+    const d = await rcCall({ action, id, ...(extra || {}) });
+    if (action === 'approve') showToast(d.warning ? d.warning : `Loyverse changed: +${d.up} / −${d.down} pcs`, d.warning ? 'error' : 'success');
+    else showToast(extra && extra.again ? 'The shop will count it again' : 'Closed, nothing changed', 'success');
+    if (action === 'approve') loadShops(true);
+  } catch (e) {
+    showToast(e.message, 'error');
+  }
+  RC_BUSY = '';
+  await loadRecounts();
+}
+document.addEventListener('click', async (e) => {
+  const b = e.target.closest && e.target.closest('#recountBody button');
+  if (!b || b.disabled) return;
+  const ds = b.dataset;
+  if ('rcStart' in ds) return rcStart();
+  if ('rcCancel' in ds) { RC_NEW = null; return renderRecounts(); }
+  if (ds.rcShop) { if (ds.rcShop !== RC_NEW.shop) { RC_NEW.shop = ds.rcShop; RC_NEW.lines = []; } return renderRecounts(); }
+  if ('rcBelow' in ds) { rcAddLines(rcBelowZero(RC_NEW.shop)); return renderRecounts(); }
+  if (ds.rcPick) {
+    const l = RC_PICKS[Number(ds.rcPick)];
+    if (!l) return;
+    const k = rcKey(l), i = RC_NEW.lines.findIndex((x) => rcKey(x) === k);
+    if (i >= 0) RC_NEW.lines.splice(i, 1); else rcAddLines([l]);
+    return renderRecounts();
+  }
+  if (ds.rcAll) {
+    const d = SHOPS[rcShopKey(RC_NEW.shop)], list = [];
+    Object.keys(d.sized[ds.rcAll] || {}).forEach((ck) => Object.keys(d.sized[ds.rcAll][ck]).sort(sizeSort).forEach((sz) => list.push({ pid: ds.rcAll, col: ck.replace(/^Color\s*/i, ''), sz })));
+    rcAddLines(list);
+    return renderRecounts();
+  }
+  if (ds.rcDel != null) { RC_NEW.lines.splice(Number(ds.rcDel), 1); return renderRecounts(); }
+  if ('rcSend' in ds) {
+    RC_BUSY = 'start'; renderRecounts();
+    try {
+      await rcCall({ action: 'start', id: RC_NEW.id, shop: RC_NEW.shop, lines: RC_NEW.lines, note: RC_NEW.note });
+      showToast(`${RC_NEW.shop} will see ${RC_NEW.lines.length} size${RC_NEW.lines.length === 1 ? '' : 's'} to count`, 'success');
+      RC_NEW = null;
+    } catch (err) { showToast(err.message, 'error'); }
+    RC_BUSY = '';
+    return loadRecounts();
+  }
+  if (ds.rcApprove) {
+    const r = (RC || []).find((x) => x.id === ds.rcApprove);
+    if (!r) return;
+    let up = 0, down = 0;
+    r.items.forEach((l) => { const df = l.now - l.was; if (df > 0) up += df; else down -= df; });
+    if (!confirm(`Change ${r.shop} in Loyverse by the counted difference?\n\n+${up} / −${down} pcs\n\nOK = change Loyverse, Cancel = not yet.`)) return;
+    return rcDo(r.id, 'approve');
+  }
+  if (ds.rcAgain) return rcDo(ds.rcAgain, 'close', { again: true });
+  if (ds.rcClose) {
+    if (!confirm('Close this recount? Nothing changes in Loyverse.')) return;
+    return rcDo(ds.rcClose, 'close', { again: false });
+  }
+});
+document.addEventListener('input', (e) => {
+  if (!RC_NEW) return;
+  if (e.target.id === 'rcNote') RC_NEW.note = e.target.value;
+  if (e.target.id === 'rcSearch') { RC_NEW.q = e.target.value; $('rcResults').innerHTML = rcSearchHtml(); }
+});
 
 
 // go
