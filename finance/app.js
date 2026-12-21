@@ -2574,7 +2574,11 @@ function renderShops() {
 // Saved in the Stock sheet tab "Shop Recounts" (POST /api/shop-stock { recount }, see api/_recount.js).
 let RC = null, RC_ERR = '', RC_NEW = null, RC_BUSY = '', RC_PICKS = [];
 const rcAttr = (v) => esc(String(v)).replace(/"/g, '&quot;');
-const RC_MAX = 250;
+const RC_MAX = 250;          // sizes in ONE recount (the server's limit); a longer list is sent as several
+const RC_PICK_MAX = 1000;    // sizes the owner can pick at once (21 Dec 2026: F1165 + T9039 + T9027 is ~400)
+// Old item codes the owner may still type; Loyverse stock is shown under the new code (api/_shopstock.js CODE_MAP)
+const RC_OLD_CODE = { S152: 'B152', F9027: 'T9027', FD9039: 'T9039' };
+const rcCodeOf = (l) => l.pid || l.name;
 const rcLabel = (l) => (l.name ? esc(l.name) : `<b>${esc(l.pid)}-${esc(l.col)}</b> · Size ${esc(l.sz)}`);
 const rcKey = (l) => (l.name ? 'N|' + l.name : `${l.pid}|${l.col}|${l.sz}`);
 const rcShopKey = (shop) => (shop === 'Nana' ? 'nana' : 'burmelin');
@@ -2614,15 +2618,18 @@ function rcBelowZero(shop) {
   (d.totals || []).forEach((t) => { if (t.qty < 0) out.push({ name: t.name }); });
   return out;
 }
-// A pasted list ("1. F1165-3", "T9027-43", "F1166", "BZ001", one or more a line) -> every size Loyverse
-// knows at the shop for each code-colour (a code alone = every colour). Returns { lines, missing }.
+// A typed or pasted list ("F1165 T9039 T9027", "1. F1165-3", "T9027-43", "BZ001", one or more a line) ->
+// every size Loyverse knows at the shop: an item code alone = every colour and size, code-colour = that
+// colour's sizes. Old codes (FD9039) count as the new one (T9039). Returns { lines, missing }.
 function rcParseList(text, shop) {
   const d = SHOPS && SHOPS[rcShopKey(shop)];
   const out = [], missing = [];
   if (!d) return { lines: out, missing: ['Stock is still loading, tap again in a moment'] };
   const pids = Object.keys(d.sized || {});
   const tokens = String(text || '').toUpperCase().split(/[\s,;]+/).map((t) => t.replace(/^\d+[.)]$/, '').replace(/[.:]$/, '')).filter((t) => /\d/.test(t));
-  for (const t of tokens) {
+  for (let t of tokens) {
+    const old = /^([^-]+)(-.*)?$/.exec(t);
+    if (old && RC_OLD_CODE[old[1]]) t = RC_OLD_CODE[old[1]] + (old[2] || '');
     const addColour = (pid, ck) => Object.keys(d.sized[pid][ck]).sort(sizeSort).forEach((sz) => out.push({ pid, col: ck.replace(/^Color\s*/i, ''), sz }));
     let pid = pids.find((p) => p.toUpperCase() === t);
     if (pid) { Object.keys(d.sized[pid]).forEach((ck) => addColour(pid, ck)); continue; }
@@ -2639,9 +2646,53 @@ function rcParseList(text, shop) {
 function rcAddLines(list) {
   const have = new Set(RC_NEW.lines.map(rcKey));
   for (const l of list) {
-    if (RC_NEW.lines.length >= RC_MAX) { showToast(`At most ${RC_MAX} sizes in one recount`, 'error'); RC_NEW.full = true; break; }
+    if (RC_NEW.lines.length >= RC_PICK_MAX) { showToast(`At most ${RC_PICK_MAX} sizes at once`, 'error'); RC_NEW.full = true; break; }
     if (!have.has(rcKey(l))) { RC_NEW.lines.push(l); have.add(rcKey(l)); }
   }
+}
+// The picked sizes as one or more recounts of at most `max` sizes. An item code is never split over two
+// recounts unless it alone has more than `max` sizes; then it is split between its colours (a colour is
+// split only if it alone is too long). Order is kept, so the shop counts in the order the owner typed.
+function rcSplit(lines, max) {
+  const items = new Map();
+  lines.forEach((l) => { const k = rcCodeOf(l); if (!items.has(k)) items.set(k, []); items.get(k).push(l); });
+  const pieces = [];   // groups that must stay together, each at most max
+  for (const ls of items.values()) {
+    if (ls.length <= max) { pieces.push(ls); continue; }
+    const cols = new Map();
+    ls.forEach((l) => { const k = l.col; if (!cols.has(k)) cols.set(k, []); cols.get(k).push(l); });
+    let cur = [];
+    for (const cl of cols.values()) {
+      for (let i = 0; i < cl.length; i += max) {
+        const part = cl.slice(i, i + max);
+        if (cur.length + part.length > max) { pieces.push(cur); cur = []; }
+        cur = cur.concat(part);
+      }
+    }
+    if (cur.length) pieces.push(cur);
+  }
+  const out = [];
+  let cur = [];
+  for (const p of pieces) {
+    if (cur.length + p.length > max) { out.push(cur); cur = []; }
+    cur = cur.concat(p);
+  }
+  if (cur.length) out.push(cur);
+  return out;
+}
+// "F1165, T9039" for a recount's list
+const rcCodes = (items) => [...new Set((items || []).map(rcCodeOf))].join(', ');
+// The same for one list of a split send: an item cut in two shows its colours ("T9027 colours 1–25")
+function rcPartLabel(part, all) {
+  const total = new Map();
+  all.forEach((l) => total.set(rcCodeOf(l), (total.get(rcCodeOf(l)) || 0) + 1));
+  const mine = new Map();
+  part.forEach((l) => { const k = rcCodeOf(l); if (!mine.has(k)) mine.set(k, []); mine.get(k).push(l); });
+  return [...mine].map(([k, ls]) => {
+    if (ls.length === total.get(k)) return k;
+    const cols = [...new Set(ls.map((l) => l.col))];
+    return `${k} colours ${cols[0]}–${cols[cols.length - 1]}`;
+  }).join(', ');
 }
 const sizeSort = (a, b) => { const x = parseFloat(a), y = parseFloat(b); return (isNaN(x) || isNaN(y)) ? String(a).localeCompare(String(b)) : x - y; };
 // Search results: each product's colours and sizes (all sizes Loyverse knows for this shop, also 0)
@@ -2686,12 +2737,13 @@ function rcNewHtml() {
   const n = RC_NEW, below = rcBelowZero(n.shop);
   return `<div class="seg">${['Burmelin', 'Nana'].map((s) => `<button type="button" class="${n.shop === s ? 'on' : ''}" data-rc-shop="${s}">${s}</button>`).join('')}</div>
     ${below.length ? `<button type="button" class="ghost-btn rc-below" data-rc-below>Add ${new Set(below.map((l) => l.name || `${l.pid}-${l.col}`)).size} colours with a size below zero (all their sizes)</button>` : `<p class="rule-hint">No sizes below zero at ${esc(n.shop)}.</p>`}
-    <div class="form"><textarea id="rcList" class="exp-note rc-list" rows="3" placeholder="Paste a list, e.g.&#10;F1165-3&#10;T9027-43">${esc(n.list || '')}</textarea></div>
-    <button type="button" class="ghost-btn rc-below" data-rc-list>Add all sizes of this list</button>
+    <div class="form"><textarea id="rcList" class="exp-note rc-list" rows="3" placeholder="Type the item codes, e.g.&#10;F1165 T9039 T9027&#10;(every colour and size is added)&#10;One colour only: F1165-3" autocapitalize="characters">${esc(n.list || '')}</textarea></div>
+    <button type="button" class="ghost-btn rc-below" data-rc-list>Add every colour and size</button>
     ${n.listMsg ? `<p class="rule-hint">${n.listMsg}</p>` : ''}
     <div class="form"><input type="text" id="rcSearch" class="exp-note" placeholder="Or type one code, e.g. T9027 or T9027-43" value="${esc(n.q)}" autocomplete="off" autocapitalize="characters"></div>
     <div id="rcResults">${rcSearchHtml()}</div>
     <span class="label comm-list-label">To count: ${new Set(n.lines.map((l) => l.name || `${l.pid}-${l.col}`)).size} items · ${n.lines.length} size${n.lines.length === 1 ? '' : 's'}</span>
+    ${rcSplit(n.lines, RC_MAX).length > 1 ? `<p class="rule-hint">More than ${RC_MAX} sizes, so ${esc(n.shop)} gets ${rcSplit(n.lines, RC_MAX).length} lists to count: ${rcSplit(n.lines, RC_MAX).map((c, i) => `<br>${i + 1}. ${esc(rcPartLabel(c, n.lines))}`).join('')}<br>You approve each list on its own.</p>` : ''}
     ${n.lines.length ? rcPickedHtml(n) : '<p class="rule-hint">Tap sizes above to add them.</p>'}
     <div class="form"><input type="text" id="rcNote" class="exp-note" maxlength="200" placeholder="Note for the shop (optional)" value="${esc(n.note)}"></div>
     <button type="button" class="save-btn" data-rc-send ${n.lines.length && !RC_BUSY ? '' : 'disabled'}>${RC_BUSY === 'start' ? 'Sending…' : `Ask ${esc(n.shop)} to count ${n.lines.length} size${n.lines.length === 1 ? '' : 's'}`}</button>
@@ -2713,7 +2765,7 @@ function rcCountedHtml(r) {
   }).join('');
   const busy = RC_BUSY === r.id;
   return `<div class="rc-item">
-    <div class="rc-item-head"><b>${esc(r.shop)}</b> <span class="sub-inline">asked ${esc(rcDay(r.asked))} · counted ${esc(rcDay(r.counted))} by ${esc(r.by)}</span></div>
+    <div class="rc-item-head"><b>${esc(r.shop)} · ${esc(rcCodes(r.items))}</b> <span class="sub-inline">asked ${esc(rcDay(r.asked))} · counted ${esc(rcDay(r.counted))} by ${esc(r.by)}</span></div>
     ${r.status === 'Failed' ? `<p class="rc-fail">${esc(r.result)}</p>` : ''}
     <table class="rc-table"><thead><tr><th></th><th>Loyverse</th><th>Counted</th><th>Diff.</th></tr></thead><tbody>${rows}</tbody></table>
     <p class="rule-hint rc-sum">${changed ? `${changed} size${changed === 1 ? '' : 's'} change: <b>+${up}</b> / <b>−${down}</b> pcs. Loyverse is the number when the shop sent the count.` : 'Every count matches Loyverse. Nothing to change.'}</p>
@@ -2735,8 +2787,8 @@ function renderRecounts() {
   if (check.length) h += `<span class="label comm-list-label">Counted: check and approve</span>` + check.map((r) => (r.status === 'Approving'
     ? `<div class="rc-item"><b>${esc(r.shop)}</b> <span class="sub-inline">${esc(r.result)}. If it stays like this, check ${esc(r.shop)} in Loyverse.</span></div>`
     : rcCountedHtml(r))).join('');
-  if (wait.length) h += `<span class="label comm-list-label">Waiting for the shop to count</span><ul class="rows">` + wait.map((r) => `<li><div class="row"><span class="name">${esc(r.shop)} · ${r.items.length} size${r.items.length === 1 ? '' : 's'}<span class="sub">Asked ${esc(rcDay(r.asked))}${r.result ? ' · ' + esc(r.result) : ''}</span></span><button type="button" class="link-btn" data-rc-close="${rcAttr(r.id)}">Cancel</button></div></li>`).join('') + '</ul>';
-  if (done.length) h += `<span class="label comm-list-label">Last recounts</span><ul class="rows">` + done.map((r) => `<li><div class="row"><span class="name">${esc(r.shop)} · ${r.items.length} size${r.items.length === 1 ? '' : 's'}<span class="sub">${esc(r.result || r.status)}</span></span></div></li>`).join('') + '</ul>';
+  if (wait.length) h += `<span class="label comm-list-label">Waiting for the shop to count</span><ul class="rows">` + wait.map((r) => `<li><div class="row"><span class="name">${esc(r.shop)} · ${esc(rcCodes(r.items))} · ${r.items.length} size${r.items.length === 1 ? '' : 's'}<span class="sub">Asked ${esc(rcDay(r.asked))}${r.result ? ' · ' + esc(r.result) : ''}</span></span><button type="button" class="link-btn" data-rc-close="${rcAttr(r.id)}">Cancel</button></div></li>`).join('') + '</ul>';
+  if (done.length) h += `<span class="label comm-list-label">Last recounts</span><ul class="rows">` + done.map((r) => `<li><div class="row"><span class="name">${esc(r.shop)} · ${esc(rcCodes(r.items))} · ${r.items.length} size${r.items.length === 1 ? '' : 's'}<span class="sub">${esc(r.result || r.status)}</span></span></div></li>`).join('') + '</ul>';
   el.innerHTML = h;
 }
 async function rcDo(id, action, extra) {
@@ -2764,7 +2816,7 @@ document.addEventListener('click', async (e) => {
     const p = rcParseList(RC_NEW.list, RC_NEW.shop), before = RC_NEW.lines.length;
     rcAddLines(p.lines);
     const added = RC_NEW.lines.length - before;
-    RC_NEW.listMsg = (RC_NEW.full ? `<b>Full: at most ${RC_MAX} sizes in one recount, the rest was NOT added.</b> ` : '') + `${added} size${added === 1 ? '' : 's'} added.` + (p.missing.length ? ` Not found at ${esc(RC_NEW.shop)}: <b>${esc(p.missing.join(', '))}</b>` : '');
+    RC_NEW.listMsg = (RC_NEW.full ? `<b>Full: at most ${RC_PICK_MAX} sizes at once, the rest was NOT added.</b> ` : '') + `${added} size${added === 1 ? '' : 's'} added.` + (p.missing.length ? ` Not found at ${esc(RC_NEW.shop)}: <b>${esc(p.missing.join(', '))}</b>` : '');
     return renderRecounts();
   }
   if (ds.rcColour) {
@@ -2789,11 +2841,26 @@ document.addEventListener('click', async (e) => {
   if (ds.rcDelGroup != null) { RC_NEW.lines = RC_NEW.lines.filter((l) => (l.name || `${l.pid}-${l.col}`) !== ds.rcDelGroup); return renderRecounts(); }
   if ('rcSend' in ds) {
     RC_BUSY = 'start'; renderRecounts();
+    // A long list goes as several recounts, one after another. Each has its own id, so a retry of one
+    // that already arrived adds nothing. If one fails, the lists already sent are taken off the picker
+    // and it gets a new id, so tapping Send again sends only the rest.
+    const parts = rcSplit(RC_NEW.lines, RC_MAX);
+    let sent = 0, sentLines = 0;
     try {
-      await rcCall({ action: 'start', id: RC_NEW.id, shop: RC_NEW.shop, lines: RC_NEW.lines, note: RC_NEW.note });
-      showToast(`${RC_NEW.shop} will see ${RC_NEW.lines.length} size${RC_NEW.lines.length === 1 ? '' : 's'} to count`, 'success');
+      for (let i = 0; i < parts.length; i++) {
+        await rcCall({ action: 'start', id: parts.length > 1 ? `${RC_NEW.id}-${i + 1}` : RC_NEW.id, shop: RC_NEW.shop, lines: parts[i], note: RC_NEW.note });
+        sent++; sentLines += parts[i].length;
+      }
+      showToast(`${RC_NEW.shop} will see ${sentLines} size${sentLines === 1 ? '' : 's'} to count` + (parts.length > 1 ? ` in ${parts.length} lists` : ''), 'success');
       RC_NEW = null;
-    } catch (err) { showToast(err.message, 'error'); }
+    } catch (err) {
+      if (sent) {
+        const done = new Set(parts.slice(0, sent).flat().map(rcKey));
+        RC_NEW.lines = RC_NEW.lines.filter((l) => !done.has(rcKey(l)));
+        RC_NEW.id = 'SR-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 7);
+        showToast(`${sent} of ${parts.length} lists sent. The rest could not be sent: ${err.message}. Tap Send again for the rest.`, 'error');
+      } else showToast(err.message, 'error');
+    }
     RC_BUSY = '';
     return loadRecounts();
   }
