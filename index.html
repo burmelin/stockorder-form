@@ -5197,29 +5197,32 @@ function sortSizes(a, b) {
 
 function sumQty(list) { return list.reduce(function(s,i){ return s + (parseInt(i.qty) || 0); }, 0); }
 
-// Product → Color → Size table with color and product subtotals, plus grand total
+// Product → Size → Color table (colours mixed under each size, so Palladium can pick by size),
+// with size and product subtotals, plus grand total
 function buildItemsTable(items) {
   var cell = 'padding:7px 12px;font-size:.86rem;';
   var html = '<table style="width:100%;border-collapse:collapse;border:1px solid #E4DFD6">'
     + '<thead><tr style="background:#FAF8F5">'
-    + '<th style="padding:9px 12px;text-align:left;font-size:.72rem;text-transform:uppercase;color:#6D6A65;border-bottom:2px solid #E4DFD6">Color / Size</th>'
+    + '<th style="padding:9px 12px;text-align:left;font-size:.72rem;text-transform:uppercase;color:#6D6A65;border-bottom:2px solid #E4DFD6">Size / Color</th>'
     + '<th style="padding:9px 12px;text-align:right;font-size:.72rem;text-transform:uppercase;color:#6D6A65;border-bottom:2px solid #E4DFD6;width:90px">Qty</th>'
     + '</tr></thead><tbody>';
+  var colorNum = function(c) { return String(c).replace(/^Colou?r\s*/i, ''); };
   groupItemsByProduct(items).forEach(function(g) {
-    var byColor = {}, colors = [];
+    var bySize = {}, sizes = [];
     g.items.forEach(function(i) {
-      if (!byColor[i.color]) { byColor[i.color] = []; colors.push(i.color); }
-      byColor[i.color].push(i);
+      var sz = (i.size === undefined || i.size === null || String(i.size).trim() === '') ? '' : String(i.size);
+      if (!bySize[sz]) { bySize[sz] = []; sizes.push(sz); }
+      bySize[sz].push(i);
     });
-    colors.sort(function(a, b) { return sortSizes(String(a).replace(/^Color\s*/i,''), String(b).replace(/^Color\s*/i,'')); });
+    sizes.sort(sortSizes);
     html += '<tr><td style="' + cell + 'padding-top:9px;padding-bottom:9px;background:#111118;color:#fff;font-weight:700;letter-spacing:.04em;font-size:.95rem">' + g.product + '</td>'
       + '<td style="' + cell + 'background:#111118;color:#fff;text-align:right;font-weight:700">' + sumQty(g.items) + ' pcs</td></tr>';
-    colors.forEach(function(c) {
-      var list = byColor[c].slice().sort(function(a, b) { return sortSizes(a.size, b.size); });
-      html += '<tr><td style="' + cell + 'background:#EDF2F8;color:#111118;font-weight:700;border-top:1px solid #B9CDE4">' + c + '</td>'
+    sizes.forEach(function(sz) {
+      var list = bySize[sz].slice().sort(function(a, b) { return sortSizes(colorNum(a.color), colorNum(b.color)); });
+      html += '<tr><td style="' + cell + 'background:#EDF2F8;color:#111118;font-weight:700;border-top:1px solid #B9CDE4">' + (sz === '' ? 'No size' : 'Size ' + sz) + '</td>'
         + '<td style="' + cell + 'background:#EDF2F8;color:#0054A5;text-align:right;font-weight:700;border-top:1px solid #B9CDE4">' + sumQty(list) + ' pcs</td></tr>';
       list.forEach(function(i) {
-        html += '<tr><td style="' + cell + 'padding-left:28px;color:#4A4844;border-bottom:1px solid #ECE8E1">Size ' + i.size + '</td>'
+        html += '<tr><td style="' + cell + 'padding-left:28px;color:#4A4844;border-bottom:1px solid #ECE8E1">' + i.color + '</td>'
           + '<td style="' + cell + 'text-align:right;font-weight:600;color:#2A2A31;border-bottom:1px solid #ECE8E1">' + i.qty + '</td></tr>';
       });
     });
